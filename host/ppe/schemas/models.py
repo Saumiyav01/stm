@@ -43,13 +43,16 @@ class Site(Record):
 
 
 class StateClass(Record):
-    """sigma(p): scheduler/lock state at a point, read from RAM symbols."""
+    """sigma(p): scheduler/lock state at a point, read from RAM symbols.
+
+    None = not measured: no verified RAM location for it yet (FACT-P05 covers Task/Mutex only).
+    """
 
     held_locks: list[str]  # multiset of lock symbols held by S
-    guard_depth: NonNegInt
-    unwind_depth: NonNegInt
+    guard_depth: NonNegInt | None
+    unwind_depth: NonNegInt | None
     in_drop: bool
-    runnable_prios: list[NonNegInt]
+    runnable_prios: list[NonNegInt] | None
 
 
 class Point(Record):
@@ -83,19 +86,23 @@ class VVector(Record):
 
 
 class Outcome(Record):
-    """Module 5 output, one per run."""
+    """Module 5 output, one per run.
 
-    s_state: bool
-    s_read: bool
-    s_isolation: bool
-    l_others: bool
-    l_replacement: bool
-    max_blocked_icount: NonNegInt
+    Predicate fields are None until the oracle (Module 5) has evaluated the run; the injector
+    alone fills only `terminal` and `t`.
+    """
+
+    s_state: bool | None
+    s_read: bool | None
+    s_isolation: bool | None
+    l_others: bool | None
+    l_replacement: bool | None
+    max_blocked_icount: NonNegInt | None
     d_out: NonNegInt | None
-    missed_deadlines: NonNegInt
-    recovered: bool | None  # None for B0
+    missed_deadlines: NonNegInt | None
+    recovered: bool | None  # None for B0 and for runs the oracle has not evaluated
     terminal: Terminal
-    detected: bool
+    detected: bool | None
     t: dict[str, int | None]  # t0..t4 in icount (QEMU) or cycles (HW)
     label: str  # derived, never primary
 

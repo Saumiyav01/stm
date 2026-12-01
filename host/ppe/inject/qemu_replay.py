@@ -1,0 +1,172 @@
+"""QEMU replay injector (blueprint 4a): stop at (site, hit k), snapshot, force a panic, resume."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from ppe.inject.layout import Snapshot, take_snapshot
+from ppe.inject.qmp import Qmp
+from ppe.inject.rsp import LR, PC, Gdb
+from ppe.qemu import launch
+from ppe.qemu.memtrace import (
+    EventKind,
+    TraceRecord,
+    plugin_for,
+    read_trace,
+    symbol_addrs,
+    unwind_entry,
+    write_sites,
+)
+from ppe.schemas.models import Site
+
+BL_SIZE = 4  # Thumb-2 BL/BLX immediate; the scanner only emits those (FACT-SINKS)
+BGE_SIZE = 2  # FACT-P01: prologue ends `bge.n .+8; svc 255`
+BGE_TARGET = 8  # FACT-P01: the taken branch lands 8 bytes after the `bge.n` (past svc + 2 shorts)
+
+
+class PointNotReached(Exception):
+    """The program ended before the trigger was hit k times."""
+
+
+@dataclass(frozen=True)
+class Trigger:
+    site: Site
+    pc: int  # where to stop (even address)
+    ret: int | None  # LR to set so the diverted call looks like a `bl` from the site
+    resume: int | None  # where execution continues after the trigger, if it is not injected
+
+
+@dataclass(frozen=True)
+class RawRun:
+    trigger: Trigger
+    k: int
+    snapshot: Snapshot
+    trace: list[TraceRecord]
+    timed_out: bool
+    returncode: int | None
+    cmdline: list[str]
+    wall_s: float
+
+
+def trigger_for(site: Site) -> Trigger:
+    """S2: stop on the prologue's `bge.n` (executed on every call; the `svc` only on overflow)
+    and keep LR, so the panic appears in the caller (FACT-P01). Others: stop on the `bl` to the
+    panic helper and set LR as that `bl` would; a `bl` to a panic helper does not return, so only k=1 exists."""
+    if site.cls == "S2":
+        pc = site.addr - BGE_SIZE
+        return Trigger(site, pc, None, pc + BGE_TARGET)
+    return Trigger(site, site.addr, (site.addr + BL_SIZE) | 1, None)
+
+
+def golden_run(elf: Path, so: Path, pcs: list[int], workdir: Path,
+               timeout_s: float) -> list[TraceRecord]:
+    """Trace of an uninjected run that also logs every execution of each pc in `pcs`."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    sites, out = workdir / "golden.sites", workdir / "golden.trace"
+    write_sites(sites, pcs)
+    res = launch.run(elf, timeout_s, plugin_for(so, elf, out, sites))
+    if res.timed_out or res.returncode != 0:
+        raise RuntimeError(f"golden run failed (timeout={res.timed_out}, rc={res.returncode})")
+    return read_trace(out)
+
+
+def hits(trace: list[TraceRecord], pc: int) -> list[int]:
+    """Instruction counts (counting the instruction itself) of each execution of `pc`."""
+    return [r.insn for r in trace if r.kind is EventKind.SITE and r.pc == pc]
+
+
+def _before(trace: list[TraceRecord], n: int, pc: int) -> list[TraceRecord]:
+    return [r for r in trace if r.insn < n and (r.kind is not EventKind.SITE or r.pc == pc)]
+
+
+def replays_golden(golden: list[TraceRecord], run: RawRun) -> bool:
+    """The run is identical to the golden run up to the first stop at the trigger (blueprint
+    4a.2). Later stops shift SysTick by a few hundred instructions (FACT-RSP), so nothing after
+    the first stop is comparable."""
+    first = hits(golden, run.trigger.pc)[0]
+    return _before(golden, first, run.trigger.pc) == _before(run.trace, first, run.trigger.pc)
+
+
+def entry_offset(run: RawRun, n: int) -> int | None:
+    """Instruction count of the first start_unwind_entry minus the golden `n`; None if it never
+    ran."""
+    for r in run.trace:
+        if r.kind is EventKind.UNWIND_ENTRY:
+            return r.insn - n
+    return None
+
+
+def _wait_for(paths: list[Path], proc: subprocess.Popen[bytes], timeout_s: float) -> None:
+    deadline = time.monotonic() + timeout_s
+    while not all(p.exists() for p in paths):
+        if proc.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError("QEMU did not open its debug sockets")
+        time.sleep(0.02)
+
+
+def inject(elf: Path, so: Path, trigger: Trigger, k: int, workdir: Path,
+           horizon_s: float) -> RawRun:
+    workdir.mkdir(parents=True, exist_ok=True)
+    sites, out = workdir / "inject.sites", workdir / "inject.trace"
+    write_sites(sites, [trigger.pc])
+    plugin = plugin_for(so, elf, out, sites)
+    # unix socket paths are limited to ~108 bytes, so they live in a short temp dir
+    sockdir = Path(tempfile.mkdtemp(prefix="ppe"))
+    debug = launch.Debug(sockdir / "gdb", sockdir / "qmp")
+    cmd = launch.build_cmdline(elf, plugin, debug)
+    syms = symbol_addrs(elf)
+    entry = unwind_entry(syms, elf) | 1  # FACT-P01B; bit 0 selects Thumb in the PC write
+    start = time.monotonic()
+    timed_out = False
+    with (workdir / "qemu.log").open("wb") as log:
+        proc = launch.start(cmd, log)
+        gdb: Gdb | None = None
+        qmp: Qmp | None = None
+        try:
+            _wait_for([debug.gdb_sock, debug.qmp_sock], proc, 10.0)
+            gdb = Gdb.connect(debug.gdb_sock, 10.0)
+            qmp = Qmp.connect(debug.qmp_sock, 10.0)
+            gdb.set_breakpoint(trigger.pc)
+            for hit in range(1, k + 1):
+                if gdb.cont(horizon_s).exited:
+                    raise PointNotReached(f"{trigger.site.site_id}: only {hit - 1} of {k} hits")
+                if (pc := gdb.read_reg(PC)) != trigger.pc:
+                    raise RuntimeError(f"stopped at {pc:#x}, expected {trigger.pc:#x}")
+                if hit < k:
+                    # `c` at a breakpoint re-reports it and single-steps skip the plugin's
+                    # callbacks (FACT-RSP), so hop to the next instruction via a second breakpoint.
+                    if trigger.resume is None:
+                        raise ValueError(f"{trigger.site.site_id} cannot be passed over")
+                    gdb.clear_breakpoint(trigger.pc)
+                    gdb.set_breakpoint(trigger.resume)
+                    if gdb.cont(horizon_s).exited or gdb.read_reg(PC) != trigger.resume:
+                        raise RuntimeError(f"did not reach {trigger.resume:#x} after hit {hit}")
+                    gdb.clear_breakpoint(trigger.resume)
+                    gdb.set_breakpoint(trigger.pc)
+            snapshot = take_snapshot(gdb, syms)
+            gdb.clear_breakpoint(trigger.pc)
+            if trigger.ret is not None:
+                gdb.write_reg(LR, trigger.ret)
+            gdb.write_reg(PC, entry)
+            if gdb.read_reg(PC) != entry & ~1:
+                raise RuntimeError("PC write did not take effect")
+            try:
+                gdb.cont(horizon_s)
+            except TimeoutError:
+                timed_out = True
+                qmp.execute("quit")
+            proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            for c in (gdb, qmp):
+                if c is not None:
+                    c.close()
+            shutil.rmtree(sockdir)
+    return RawRun(trigger, k, snapshot, read_trace(out), timed_out,
+                  None if timed_out else proc.returncode, cmd, time.monotonic() - start)

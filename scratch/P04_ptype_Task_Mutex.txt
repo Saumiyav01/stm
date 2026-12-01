@@ -1,0 +1,162 @@
+/* offset      |    size */  type = struct hopter::task::task_struct::Task {
+/*      0      |      12 */    stack_config: hopter::task::task_struct::StackConfig,
+/*     12      |     116 */    ctxt: hopter::sync::spin_lock::Spin<hopter::task::task_struct::TaskCtxt>,
+/*    128      |       4 */    initial_stklet: core::sync::atomic::AtomicPtr<u8>,
+/*    132      |       8 */    entry_closure: core::option::Option<alloc::sync::Arc<(dyn core::any::Any + core::marker::Send + core::marker::Sync), alloc::alloc::Global>>,
+/*    140      |       4 */    downcast_func: core::option::Option<fn(&(dyn core::any::Any + core::marker::Send + core::marker::Sync)) -> *const u8>,
+/*    144      |       4 */    restarted_from: core::option::Option<alloc::sync::Weak<hopter::task::task_struct::Task, alloc::alloc::Global>>,
+/*    148      |       4 */    restart_entry_trampoline: core::option::Option<extern "C" fn(*const u8)>,
+/*    152      |       4 */    scb: core::option::Option<alloc::boxed::Box<hopter::task::segmented_stack::StackCtrlBlock, alloc::alloc::Global>>,
+/*    156      |       4 */    priority: crossbeam_utils::atomic::atomic_cell::AtomicCell<hopter::task::priority::TaskPriority>,
+/*    160      |       4 */    wake_at_tick: core::sync::atomic::AtomicU32,
+/*    164      |       8 */    linked_list_link: intrusive_collections::linked_list::AtomicLink,
+/*    172      |       1 */    is_idle: bool,
+/*    173      |       1 */    id: core::sync::atomic::AtomicU8,
+/*    173      |       0 */    _quota: hopter::schedule::scheduler::TaskQuota,
+/* XXX  1-byte hole      */
+/*    174      |       1 */    state: crossbeam_utils::atomic::atomic_cell::AtomicCell<hopter::task::task_struct::TaskState>,
+/*    175      |       1 */    is_unwinding: core::sync::atomic::AtomicBool,
+/*    176      |       1 */    has_restarted: core::sync::atomic::AtomicBool,
+/*    177      |       1 */    concurrent_restartable: core::sync::atomic::AtomicBool,
+/* XXX  2-byte padding   */
+
+                               /* total size (bytes):  180 */
+                             }
+No symbol 'hopter::sync::mutex::GenericMutex' in current context
+type = enum hopter::task::task_struct::TaskState {
+  Initializing,
+  Blocked,
+  Ready,
+  Running,
+  Destructing,
+}
+/* offset      |    size */  type = struct hopter::task::priority::TaskPriority (
+/*      0      |       4 */    hopter::task::priority::PriorityVariant,
+
+                               /* total size (bytes):    4 */
+                             )
+/* offset      |    size */  type = struct hopter::sync::mutex::GenericMutex<u32, (), ()> [with T = u32, H = (), G = ()] {
+                             private:
+/*      8      |      20 */    struct hopter::sync::wait_queue::WaitQueue {
+                                 private:
+/*      8      |      20 */        struct hopter::sync::refcell_sched_safe::RefCellSchedSafe<hopter::sync::soft_lock::SoftLock<hopter::sync::wait_queue::Inner>> [with T = struct hopter::sync::soft_lock::SoftLock<hopter::sync::wait_queue::Inner>] {
+                                     private:
+/*      8      |      20 */            T val;
+
+                                       /* total size (bytes):   20 */
+                                   } inner;
+
+                                   /* total size (bytes):   20 */
+                               } queue;
+/*      0      |       8 */    struct hopter::sync::spin_lock::SpinSchedSafe<core::option::Option<alloc::sync::Arc<hopter::task::task_struct::Task, alloc::alloc::Global>>> [with T = struct core::option::Option<alloc::sync::Arc<hopter::task::task_struct::Task, alloc::alloc::Global>>] {
+                                 private:
+/*      0      |       8 */        struct hopter::sync::spin_lock::GenericSpin<core::option::Option<alloc::sync::Arc<hopter::task::task_struct::Task, alloc::alloc::Global>>, hopter::schedule::scheduler::Scheduler, hopter::schedule::scheduler::SchedSuspendGuard> [with T = T, H = struct hopter::schedule::scheduler::Scheduler, G = struct hopter::schedule::scheduler::SchedSuspendGuard] {
+                                     private:
+/*      0      |       0 */            struct core::marker::PhantomData<H> [with T = H] {
+                                           <no data fields>
+
+                                           /* total size (bytes):    0 */
+                                       } _phantom_holdable;
+/*      0      |       8 */            struct spin::mutex::Mutex<core::option::Option<alloc::sync::Arc<hopter::task::task_struct::Task, alloc::alloc::Global>>, spin::relax::Spin> [with T = T, R = struct spin::relax::Spin] {
+                                         private:
+/*      0      |       8 */                struct spin::mutex::spin::SpinMutex<core::option::Option<alloc::sync::Arc<hopter::task::task_struct::Task, alloc::alloc::Global>>, spin::relax::Spin> [with T = T, R = R] {
+                                             private:
+/*      0      |       0 */                    struct core::marker::PhantomData<R> [with T = R] {
+                                                   <no data fields>
+
+                                                   /* total size (bytes):    0 */
+                                               } phantom;
+                                             protected:
+/*      0      |       1 */                    struct core::sync::atomic::AtomicBool {
+                                                 private:
+/*      0      |       1 */                        struct core::cell::UnsafeCell<u8> [with T = u8] {
+                                                     private:
+/*      0      |       1 */                            T value;
+
+                                                       /* total size (bytes):    1 */
+                                                   } v;
+
+                                                   /* total size (bytes):    1 */
+                                               } lock;
+                                             private:
+/* XXX  3-byte hole      */
+/*      4      |       4 */                    struct core::cell::UnsafeCell<core::option::Option<alloc::sync::Arc<hopter::task::task_struct::Task, alloc::alloc::Global>>> [with T = T] {
+                                                 private:
+/*      4      |       4 */                        T value;
+
+                                                   /* total size (bytes):    4 */
+                                               } data;
+
+                                               /* total size (bytes):    8 */
+                                           } inner;
+
+                                           /* total size (bytes):    8 */
+                                       } raw_spin;
+
+                                       /* total size (bytes):    8 */
+                                   } generic_spin;
+
+                                   /* total size (bytes):    8 */
+                               } owner;
+/* XXX 20-byte hole      */
+/*     28      |       1 */    struct core::sync::atomic::AtomicBool {
+                                 private:
+/*     28      |       1 */        struct core::cell::UnsafeCell<u8> [with T = u8] {
+                                     private:
+/*     28      |       1 */            T value;
+
+                                       /* total size (bytes):    1 */
+                                   } v;
+
+                                   /* total size (bytes):    1 */
+                               } poisoned;
+/* XXX  3-byte hole      */
+/*     32      |       8 */    struct hopter::sync::spin_lock::GenericSpin<u32, hopter::sync::lock_traits::CompoundHoldable<hopter::schedule::scheduler::Scheduler, (), hopter::schedule::scheduler::SchedSuspendGuard, ()>, ((), hopter::schedule::scheduler::SchedSuspendGuard)> [with T = T, H = struct hopter::sync::lock_traits::CompoundHoldable<hopter::schedule::scheduler::Scheduler, (), hopter::schedule::scheduler::SchedSuspendGuard, ()>, G = struct ((), hopter::schedule::scheduler::SchedSuspendGuard)] {
+                                 private:
+/*     32      |       0 */        struct core::marker::PhantomData<hopter::sync::lock_traits::CompoundHoldable<hopter::schedule::scheduler::Scheduler, (), hopter::schedule::scheduler::SchedSuspendGuard, ()>> [with T = H] {
+                                       <no data fields>
+
+                                       /* total size (bytes):    0 */
+                                   } _phantom_holdable;
+/*     32      |       8 */        struct spin::mutex::Mutex<T, spin::relax::Spin> [with T = T, R = struct spin::relax::Spin] {
+                                     private:
+/*     32      |       8 */            struct spin::mutex::spin::SpinMutex<T, R> [with T = T, R = R] {
+                                         private:
+/*     32      |       0 */                struct core::marker::PhantomData<R> [with T = R] {
+                                               <no data fields>
+
+                                               /* total size (bytes):    0 */
+                                           } phantom;
+                                         protected:
+/*     32      |       1 */                struct core::sync::atomic::AtomicBool {
+                                             private:
+/*     32      |       1 */                    struct core::cell::UnsafeCell<u8> [with T = u8] {
+                                                 private:
+/*     32      |       1 */                        T value;
+
+                                                   /* total size (bytes):    1 */
+                                               } v;
+
+                                               /* total size (bytes):    1 */
+                                           } lock;
+                                         private:
+/* XXX  3-byte hole      */
+/*     36      |       4 */                struct core::cell::UnsafeCell<T> [with T = T] {
+                                             private:
+/*     36      |       4 */                    T value;
+
+                                               /* total size (bytes):    4 */
+                                           } data;
+
+                                           /* total size (bytes):    8 */
+                                       } inner;
+
+                                       /* total size (bytes):    8 */
+                                   } raw_spin;
+
+                                   /* total size (bytes):    8 */
+                               } spin_lock;
+
+                               /* total size (bytes):   40 */
+                             }
+/* offset      |    size */  type = struct hopter::task::priority::P

@@ -15,7 +15,7 @@ from ppe.qemu.launch import Plugin
 MAGIC = b"PPEMTR01"
 _REC = struct.Struct("<QIIBB")  # insn, pc, addr, kind, size
 _CTX_SYMBOL = "CUR_TASK_CTXT_PTR"  # FACT-P05
-_ENTRY_SYMBOL = re.compile(r"^_ZN6hopter6unwind6unwind18start_unwind_entry17h[0-9a-f]{16}E$")  # FACT-P01B
+ENTRY_SYMBOL = re.compile(r"^_ZN6hopter6unwind6unwind18start_unwind_entry17h[0-9a-f]{16}E$")  # FACT-P01B
 
 
 class EventKind(IntEnum):
@@ -48,12 +48,20 @@ def read_trace(path: Path) -> list[TraceRecord]:
     ]
 
 
-def _symbol_addrs(elf: Path) -> dict[str, int]:
+def symbol_addrs(elf: Path) -> dict[str, int]:
     with elf.open("rb") as f:
         symtab = ELFFile(f).get_section_by_name(".symtab")
         if not isinstance(symtab, SymbolTableSection):
             raise TypeError(f"{elf}: no .symtab")
         return {str(s.name): int(s["st_value"]) for s in symtab.iter_symbols()}
+
+
+def unwind_entry(syms: dict[str, int], elf: Path) -> int:
+    """Symbol value of start_unwind_entry (Thumb bit set, FACT-P01B)."""
+    entries = [a for n, a in syms.items() if ENTRY_SYMBOL.match(n)]
+    if len(entries) != 1:
+        raise ValueError(f"{elf}: expected one start_unwind_entry symbol, found {len(entries)}")
+    return entries[0]
 
 
 def write_sites(path: Path, addrs: list[int]) -> None:
@@ -65,13 +73,10 @@ def plugin_for(so: Path, elf: Path, out: Path, sites: Path | None = None) -> Plu
 
     Symbol values of Thumb functions carry bit 0; the plugin matches instruction addresses.
     """
-    syms = _symbol_addrs(elf)
-    entries = [a for n, a in syms.items() if _ENTRY_SYMBOL.match(n)]
-    if len(entries) != 1:
-        raise ValueError(f"{elf}: expected one start_unwind_entry symbol, found {len(entries)}")
+    syms = symbol_addrs(elf)
     if _CTX_SYMBOL not in syms:
         raise ValueError(f"{elf}: no {_CTX_SYMBOL} symbol")
-    args = [f"out={out}", f"entry={entries[0] & ~1:x}", f"ctx={syms[_CTX_SYMBOL]:x}"]
+    args = [f"out={out}", f"entry={unwind_entry(syms, elf) & ~1:x}", f"ctx={syms[_CTX_SYMBOL]:x}"]
     if sites is not None:
         args.append(f"sites={sites}")
     return Plugin(so, tuple(args))
