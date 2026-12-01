@@ -16,3 +16,4 @@ toolchain/root/
 
 toolchain/dl/
 toolchain/root/
+plugins/memtrace/qemu-plugin.h.checked

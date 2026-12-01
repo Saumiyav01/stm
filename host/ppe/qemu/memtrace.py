@@ -1,0 +1,77 @@
+"""memtrace plugin wiring and trace reader. Record layout: plugins/memtrace/memtrace.c."""
+from __future__ import annotations
+
+import re
+import struct
+from enum import IntEnum
+from pathlib import Path
+from typing import NamedTuple
+
+from elftools.elf.elffile import ELFFile
+from elftools.elf.sections import SymbolTableSection
+
+from ppe.qemu.launch import Plugin
+
+MAGIC = b"PPEMTR01"
+_REC = struct.Struct("<QIIBB")  # insn, pc, addr, kind, size
+_CTX_SYMBOL = "CUR_TASK_CTXT_PTR"  # FACT-P05
+_ENTRY_SYMBOL = re.compile(r"^_ZN6hopter6unwind6unwind18start_unwind_entry17h[0-9a-f]{16}E$")  # FACT-P01B
+
+
+class EventKind(IntEnum):
+    LOAD = 1
+    STORE = 2
+    CTX_STORE = 3  # store to CUR_TASK_CTXT_PTR
+    SITE = 4
+    UNWIND_ENTRY = 5
+    SVC = 6  # `addr` holds the SVC number
+
+
+class TraceRecord(NamedTuple):
+    insn: int  # instructions executed so far, including this one
+    pc: int
+    addr: int
+    kind: EventKind
+    size: int
+
+
+def read_trace(path: Path) -> list[TraceRecord]:
+    data = path.read_bytes()
+    if data[: len(MAGIC)] != MAGIC:
+        raise ValueError(f"{path}: bad magic")
+    body = data[len(MAGIC) :]
+    if len(body) % _REC.size:
+        raise ValueError(f"{path}: truncated record ({len(body)} bytes of records)")
+    return [
+        TraceRecord(insn, pc, addr, EventKind(kind), size)
+        for insn, pc, addr, kind, size in _REC.iter_unpack(body)
+    ]
+
+
+def _symbol_addrs(elf: Path) -> dict[str, int]:
+    with elf.open("rb") as f:
+        symtab = ELFFile(f).get_section_by_name(".symtab")
+        if not isinstance(symtab, SymbolTableSection):
+            raise TypeError(f"{elf}: no .symtab")
+        return {str(s.name): int(s["st_value"]) for s in symtab.iter_symbols()}
+
+
+def write_sites(path: Path, addrs: list[int]) -> None:
+    path.write_text("".join(f"{a:x}\n" for a in sorted(set(addrs))))
+
+
+def plugin_for(so: Path, elf: Path, out: Path, sites: Path | None = None) -> Plugin:
+    """Plugin args for `elf`: CUR_TASK_CTXT_PTR and start_unwind_entry resolved from .symtab.
+
+    Symbol values of Thumb functions carry bit 0; the plugin matches instruction addresses.
+    """
+    syms = _symbol_addrs(elf)
+    entries = [a for n, a in syms.items() if _ENTRY_SYMBOL.match(n)]
+    if len(entries) != 1:
+        raise ValueError(f"{elf}: expected one start_unwind_entry symbol, found {len(entries)}")
+    if _CTX_SYMBOL not in syms:
+        raise ValueError(f"{elf}: no {_CTX_SYMBOL} symbol")
+    args = [f"out={out}", f"entry={entries[0] & ~1:x}", f"ctx={syms[_CTX_SYMBOL]:x}"]
+    if sites is not None:
+        args.append(f"sites={sites}")
+    return Plugin(so, tuple(args))

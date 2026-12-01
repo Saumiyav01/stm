@@ -11,6 +11,14 @@ QEMU = "qemu-system-arm"
 
 
 @dataclass(frozen=True)
+class Plugin:
+    """A TCG plugin and its `key=value` arguments (QEMU 6.2 `-plugin file,k=v`, FACT-QEMU)."""
+
+    path: Path
+    args: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class RunResult:
     returncode: int | None  # None on timeout
     timed_out: bool
@@ -19,15 +27,26 @@ class RunResult:
     cmdline: list[str]
 
 
-def build_cmdline(elf: Path) -> list[str]:
-    return [QEMU, "-machine", MACHINE, "-nographic",
-            "-semihosting-config", "enable=on,target=native",
-            "-kernel", str(elf)]
+def _plugin_option(plugin: Plugin) -> str:
+    parts = [str(plugin.path), *plugin.args]
+    if any("," in p for p in parts):
+        raise ValueError(f"',' is a separator in -plugin and cannot appear in {parts}")
+    return ",".join(parts)
 
 
-def run(elf: Path, timeout_s: float = 20.0) -> RunResult:
+def build_cmdline(elf: Path, plugin: Plugin | None = None) -> list[str]:
+    cmd = [QEMU, "-machine", MACHINE, "-nographic",
+           "-icount", "shift=0,align=off,sleep=off",  # ADR-003
+           "-semihosting-config", "enable=on,target=native",
+           "-kernel", str(elf)]
+    if plugin is not None:
+        cmd += ["-plugin", _plugin_option(plugin)]
+    return cmd
+
+
+def run(elf: Path, timeout_s: float = 20.0, plugin: Plugin | None = None) -> RunResult:
     """Run `elf` to completion or `timeout_s` wall seconds (timeout => hang)."""
-    cmd = build_cmdline(elf)
+    cmd = build_cmdline(elf, plugin)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, check=False)
     except subprocess.TimeoutExpired as e:
