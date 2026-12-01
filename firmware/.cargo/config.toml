@@ -1,0 +1,10 @@
+[build]
+target = "thumbv7em-none-eabihf"
+
+[unstable]
+build-std = ["core", "alloc"]
+
+[target.thumbv7em-none-eabihf]
+rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.ld",
+             "-C", "panic=unwind", "-C", "codegen-units=1", "-C", "debuginfo=2",
+             "--remap-path-prefix=/home=/h"]

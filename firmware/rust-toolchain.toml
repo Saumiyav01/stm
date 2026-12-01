@@ -1,0 +1,3 @@
+[toolchain]
+# patched toolchain not installed on this host; see docs/facts.md
+channel = "segstk-rust"

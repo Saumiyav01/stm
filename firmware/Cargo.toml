@@ -1,0 +1,19 @@
+[package]
+name = "f10"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+# Target (exactly one; enforced in src/main.rs)
+qemu = ["hopter/qemu"]
+board = ["hopter/stm32f412"]
+# Experiment config (exactly one; enforced in build.rs)
+B0 = []
+B1r = []
+B1c = []
+B2c = []
+
+[dependencies]
+hopter = { path = "../third_party/hopter", default-features = false, features = ["unwind"] }
+cortex-m = "0.7"

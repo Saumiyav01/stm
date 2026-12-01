@@ -18,7 +18,13 @@ lint:
 
 # Module 1: builds the full config/env/target matrix into build/<target>/<features-hash>/
 elfs:
-	@echo "elfs: not implemented (Module 1; needs FACT-000 and pinned toolchain)"; exit 1
+	@command -v rustup >/dev/null && rustup toolchain list | grep -q '^segstk-rust' || { \
+		echo "elfs: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
+	@for c in B0 B1r B1c B2c; do \
+		(cd firmware && cargo build --release --features qemu,$$c) || exit 1; \
+		mkdir -p build/thumbv7em-none-eabihf/$$c; \
+		cp firmware/target/thumbv7em-none-eabihf/release/f10 build/thumbv7em-none-eabihf/$$c/f10.elf || exit 1; \
+	done
 
 # V6 (QEMU vs hardware) belongs to P6 and is run via the hardware harness.
 $(addprefix gate-,$(GATES)): gate-%:

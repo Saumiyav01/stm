@@ -11,3 +11,8 @@ build/
 *.elf
 *.bin
 *.parquet
+toolchain/dl/
+toolchain/root/
+
+toolchain/dl/
+toolchain/root/

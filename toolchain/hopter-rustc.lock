@@ -1,0 +1,11 @@
+url=https://github.com/hopter-project/hopter-compiler-toolchain/releases/download/1.81.0-Patched-2025-04-02/250402-rust-x86_64-linux.tar.xz
+sha256=e085606c79a31364b9de16cb7fefe89298c99dabeb1bf708c2c3a3b268d233e9
+size=158638536
+# rustc -vV:
+# rustc 1.81.0-nightly (04c6f4fdd 2025-04-01)
+# binary: rustc
+# commit-hash: 04c6f4fddb5f0d88f2862ec821c9256ff4d0ebe6
+# commit-date: 2025-04-01
+# host: x86_64-unknown-linux-gnu
+# release: 1.81.0-nightly
+# LLVM version: 18.1.7
