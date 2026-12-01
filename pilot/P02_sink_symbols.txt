@@ -1,0 +1,28 @@
+# FACT-SINKS / FACT-MAPSYM evidence. ELF: build/thumbv7em-none-eabihf/B0/f10.elf sha256=808eb1cfc1b8cebc04341ae1d09da8e2fb92a8f2b21ced294b67a68f0524cff1
+$ arm-none-eabi-nm build/thumbv7em-none-eabihf/B0/f10.elf | grep -E "core(3|5|6|9)(panicking|slice|option|result)|rust_begin_unwind"
+08008bc6 T rust_begin_unwind
+0800952c T _ZN4core5slice5index22slice_index_order_fail17h1c162464f4a2bf4dE
+0800952c T _ZN4core5slice5index24slice_end_index_len_fail17h709fc482e1917030E
+0800952c T _ZN4core5slice5index26slice_start_index_len_fail17hf2d6d1741c068985E
+08009556 T _ZN4core5slice5index29slice_end_index_overflow_fail17h6125500353de8c0cE
+08009556 T _ZN4core5slice5index31slice_start_index_overflow_fail17he6c734a5f3b95e37E
+08009556 T _ZN4core6option13unwrap_failed17h9a0cb7e41512bd85E
+08008e06 T _ZN4core6result13unwrap_failed17h83164f310f6144b6E
+08009556 T _ZN4core9panicking11panic_const23panic_const_div_by_zero17h8bb1e8e6a9051125E
+08008d5e T _ZN4core9panicking14panic_explicit17h78f66a5be16ea6c5E
+08008d1a T _ZN4core9panicking14panic_nounwind17hb378a2fa978e8e4dE
+08008ddc T _ZN4core9panicking16panic_in_cleanup17hce80302831c7c8feE
+08008d88 T _ZN4core9panicking18panic_bounds_check17h4b6115aa85fb3f40E
+08008ce6 T _ZN4core9panicking18panic_nounwind_fmt17hebbb32e3b7e1b723E
+08008db2 T _ZN4core9panicking19panic_cannot_unwind17hf85f0ca441ee0277E
+08008d3c T _ZN4core9panicking26panic_nounwind_nobacktrace17hcca52303fc8ee5f7E
+
+$ arm-none-eabi-readelf -s build/thumbv7em-none-eabihf/B0/f10.elf | grep -E "\\$(t|d)" | head -8
+     3: 080001b4     0 NOTYPE  LOCAL  DEFAULT    2 $t.0
+     5: 08000228     0 NOTYPE  LOCAL  DEFAULT    2 $t.1
+     7: 08000270     0 NOTYPE  LOCAL  DEFAULT    2 $t.2
+    10: 080002b6     0 NOTYPE  LOCAL  DEFAULT    2 $t.3
+    13: 08000320     0 NOTYPE  LOCAL  DEFAULT    2 $t.4
+    15: 0800038a     0 NOTYPE  LOCAL  DEFAULT    2 $t.5
+    17: 080003f4     0 NOTYPE  LOCAL  DEFAULT    2 $t.6
+    20: 080005b4     0 NOTYPE  LOCAL  DEFAULT    2 $t.7

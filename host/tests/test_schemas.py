@@ -16,7 +16,7 @@ PROV: dict[str, Any] = {"build_id": BID, "tool_version": "v0.1-3-gdeadbee"}
 
 def site(**kw: Any) -> Site:
     d: dict[str, Any] = dict(
-        PROV, site_id="E:0x0800_1a3c", cls="E", addr=0x08001A3C,
+        PROV, site_id="S3:0x0800_1a3c", cls="S3", addr=0x08001A3C,
         panic_target="core::panicking::panic_bounds_check", func="f::g",
         src=None, in_drop=False, region="R",
     )
@@ -30,7 +30,7 @@ def sigma(**kw: Any) -> StateClass:
 
 
 def point(**kw: Any) -> Point:
-    d: dict[str, Any] = dict(PROV, site_id="E:0x0800_1a3c", k=1, n=1234, config="B1c",
+    d: dict[str, Any] = dict(PROV, site_id="S3:0x0800_1a3c", k=1, n=1234, config="B1c",
                              env=Env(hog=True, depth="deep"), sigma=sigma())
     return Point(**{**d, **kw})
 
@@ -111,9 +111,9 @@ def test_site_validation() -> None:
     with pytest.raises(ValidationError):
         site(cls="Z")
     with pytest.raises(ValidationError):
-        site(cls="P")  # site_id prefix says E
+        site(cls="S1")  # site_id prefix says S3
     with pytest.raises(ValidationError):
-        site(site_id="E:1a3c")
+        site(site_id="S3:1a3c")
     with pytest.raises(ValidationError):
         site(addr=-1)
 

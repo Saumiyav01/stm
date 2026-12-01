@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mypy"]
+dev = ["pytest", "ruff", "mypy", "pyarrow-stubs"]
 
 [project.scripts]
 ppe-export-schemas = "ppe.schemas.export:main"
@@ -35,3 +35,7 @@ line-length = 100
 [tool.mypy]
 strict = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["capstone"]  # no stubs and no py.typed upstream
+ignore_missing_imports = true

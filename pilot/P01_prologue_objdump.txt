@@ -1,0 +1,33 @@
+# FACT-P01 evidence. Reproduce: make elfs; then the commands below.
+# ELF: build/thumbv7em-none-eabihf/B0/f10.elf sha256=808eb1cfc1b8cebc04341ae1d09da8e2fb92a8f2b21ced294b67a68f0524cff1
+# toolchain: segstk-rust rustc 1.81.0-nightly (04c6f4fdd 2025-04-01)
+
+$ arm-none-eabi-objdump -d -C build/thumbv7em-none-eabihf/B0/f10.elf --disassemble=f10::body | head -16
+
+build/thumbv7em-none-eabihf/B0/f10.elf:     file format elf32-littlearm
+
+
+Disassembly of section .text:
+
+080017a0 <f10::body>:
+ 80017a0:	f04f 5c00 	mov.w	ip, #536870912	; 0x20000000
+ 80017a4:	f8dc c000 	ldr.w	ip, [ip]
+ 80017a8:	ebbd 0c0c 	subs.w	ip, sp, ip
+ 80017ac:	f1bc 0f38 	cmp.w	ip, #56	; 0x38
+ 80017b0:	da02      	bge.n	80017b8 <f10::body+0x18>
+ 80017b2:	dfff      	svc	255	; 0xff
+ 80017b4:	000e      	movs	r6, r1
+ 80017b6:	0000      	movs	r0, r0
+ 80017b8:	b5f0      	push	{r4, r5, r6, r7, lr}
+
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn build/thumbv7em-none-eabihf/B0/f10.elf | grep -c "svc	255"
+72
+$ ... | grep -c "mov.w	ip, #536870912"
+103
+
+$ arm-none-eabi-objdump -d -C build/thumbv7em-none-eabihf/B0/f10.elf --disassemble=f10::med | head -14
+
+build/thumbv7em-none-eabihf/B0/f10.elf:     file format elf32-littlearm
+
+
+Disassembly of section .text:

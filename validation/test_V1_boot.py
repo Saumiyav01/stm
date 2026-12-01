@@ -19,7 +19,7 @@ def elf_path(cfg: str) -> Path:
 
 @pytest.fixture(scope="session", autouse=True)
 def built() -> None:
-    r = subprocess.run(["make", "-C", str(ROOT), "elfs"], capture_output=True, text=True)
+    r = subprocess.run(["make", "-C", str(ROOT), "elfs"], check=False, capture_output=True, text=True)
     assert r.returncode == 0, f"make elfs failed:\n{r.stdout}\n{r.stderr}"
 
 

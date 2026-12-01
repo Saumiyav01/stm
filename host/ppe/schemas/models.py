@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ppe.schemas.base import Record
 
 Config = Literal["B0", "B1r", "B1c", "B2c"]
-SiteClass = Literal["P", "E", "X", "D"]
+SiteClass = Literal["S1", "S2", "S3", "S4"]
 Terminal = Literal["none", "T0a", "T0b", "hang", "reset"]
 
 NonNegInt = Annotated[int, Field(ge=0)]
@@ -26,7 +26,7 @@ class Env(BaseModel):
 class Site(Record):
     """Module 3a output (sites.jsonl)."""
 
-    site_id: Annotated[str, Field(pattern=r"^[PEXD]:0x[0-9a-fA-F_]+$")]  # "E:0x0800_1a3c"
+    site_id: Annotated[str, Field(pattern=r"^S[1-4]:0x[0-9a-fA-F_]+$")]  # "S3:0x0800_1a3c"
     cls: SiteClass
     addr: NonNegInt  # address of the branch/call that diverts to panic
     panic_target: Annotated[str, Field(min_length=1)]
@@ -37,7 +37,7 @@ class Site(Record):
 
     @model_validator(mode="after")
     def _id_matches_class(self) -> Self:
-        if self.site_id[0] != self.cls:
+        if self.site_id.split(":")[0] != self.cls:
             raise ValueError(f"site_id {self.site_id!r} does not match cls {self.cls!r}")
         return self
 
@@ -55,7 +55,7 @@ class StateClass(Record):
 class Point(Record):
     """Module 3b output (points.parquet)."""
 
-    site_id: Annotated[str, Field(pattern=r"^[PEXD]:0x[0-9a-fA-F_]+$")]
+    site_id: Annotated[str, Field(pattern=r"^S[1-4]:0x[0-9a-fA-F_]+$")]
     k: Annotated[int, Field(ge=1)]  # k-th occurrence in window
     n: NonNegInt  # icount at the site instruction
     config: Config
