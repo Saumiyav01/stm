@@ -1,0 +1,166 @@
+# PPE: Panic-Point Enumeration for Hopter
+
+Thesis codebase. PPE answers one question about [Hopter](https://github.com/hopter-project/hopter), a Rust embedded OS that recovers a panicked task by unwinding it and restarting it:
+
+> If a task panics at *any* panic-capable point of a workload, does recovery leave the system safe, live and consistent?
+
+The method is exhaustive: find every point in the compiled firmware where a panic can occur, replay the run under QEMU, force a panic at each point, and judge the outcome with an oracle that reads only RAM, memory traces and the instruction count.
+
+The research design is in `docs/proposal.md`. The engineering design is in `docs/blueprint.md`. This README covers how to build, run and extend what exists.
+
+## How it works
+
+```
+firmware (Rust, Hopter)  ->  scanner  ->  golden run  ->  injector  ->  oracle  ->  campaign dataset
+ 4 configs x hog x depth     sites       icount per      QEMU + GDB      4 predicates   Parquet + manifest
+                                         (site, k)       force a panic   + derived label
+```
+
+1. **Firmware** (`firmware/`): the F10 workload. Three tasks (HIGH, MED, LOW) share one Hopter `Mutex`. The config feature picks the spawn mode and the environment features add load.
+2. **Scanner** (`host/ppe/scanner`): disassembles the ELF and finds panic sites from the `.text` section. It reports sites per class (S1 to S4, see `adr/ADR-002`).
+3. **Golden run** (`host/ppe/inject/qemu_replay.py`): an uninjected run under the memtrace plugin. It records the instruction count at every execution of every site.
+4. **Injector**: starts a fresh QEMU, stops at the k-th execution of a site through GDB-RSP, snapshots the task and mutex state, diverts execution to the unwinder entry, and runs to the exit or the wall-clock horizon.
+5. **Oracle** (`host/ppe/oracle`): a pure function, `classify(record, trace, golden, final, owner_addr) -> Outcome`. It never reads heartbeat counters or target logs.
+6. **Campaign** (`host/ppe/campaign`): runs every (build, site, k) in a deterministic order, checkpoints each run as a Parquet shard, and merges them into one dataset and a manifest.
+
+## Firmware matrix
+
+Exactly one config feature per build:
+
+| Config | Meaning |
+|---|---|
+| `B0` | tasks are not restartable |
+| `B1r` | restartable, concurrent restart opted out (`spawn_restartable_no_concur`) |
+| `B1c` | restartable, default concurrent restart (`spawn_restartable`) |
+| `B2c` | same spawn mode as `B1c`; the dirty-flag wrapper from the blueprint is **not implemented yet** |
+
+Two independent environment features:
+
+| Feature | Effect |
+|---|---|
+| `hog` | adds a CPU-bound task at priority 7 (between MED and LOW) that never touches the mutex. It spins a fixed burst per period, then sleeps, so the run still terminates |
+| `deep` | runs the locked increment six `#[inline(never)]` frames below `body`, with the guard held across all six frames |
+
+With neither feature on, the four baseline ELFs are byte-identical to their verified builds. All environment code is feature-gated and appended below the baseline code. Do not insert lines above it: the ELFs embed panic source line numbers.
+
+`make elfs` builds all 16 variants into `build/thumbv7em-none-eabihf/<config>[-hog][-deep]/f10.elf`.
+
+## Requirements
+
+- Linux with `qemu-system-arm` 6.2.0 and `glib-2.0` development files (for the plugin)
+- The patched Rust toolchain installed as `segstk-rust` (`toolchain/install.sh`, pinned by hash in `toolchain/hopter-rustc.lock`)
+- `third_party/hopter` checked out at the pinned commit (`docs/facts.md`, FACT-000)
+- [`uv`](https://docs.astral.sh/uv/) and Python 3.12 or newer
+
+## Quick start
+
+```sh
+git submodule update --init          # Hopter at the pinned commit
+make elfs                            # 16 firmware variants
+make -C plugins/memtrace             # QEMU memtrace plugin (memtrace.so)
+make facts-check                     # every FACT cited in code exists and is verified
+uv run --project host pytest host/tests/        # unit tests
+make gate-V5                         # a validation gate (V1..V5, V7 exist)
+```
+
+## Running a campaign
+
+A campaign is described by a JSON spec. `specs/campaign/matrix_16.json` is the full 16-cell matrix:
+
+```sh
+uv run --project host python -m ppe.campaign \
+    --spec specs/campaign/matrix_16.json --root data --workers 7
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--spec` | required | campaign spec (JSON) |
+| `--root` | `data` | output directory |
+| `--plugin` | `plugins/memtrace/memtrace.so` | memtrace plugin |
+| `--workers` | physical cores minus one | one QEMU per worker, each pinned to its own physical core |
+| `--tool-version` | `git describe --tags --always --dirty` | recorded in every row |
+
+Spec fields: `name`, `builds` (config, `env: {hog, depth}`, ELF path), `funcs` (demangled function names to enumerate), `classes`, `ks` (which occurrences to inject), `horizon_s`.
+
+Output under `--root`:
+
+```
+campaign_runs.parquet   unified dataset, one row per run (fixed Arrow schema)
+manifest.json           spec hash, plugin hash, per-build build_id and counts, dataset hash
+shards/<build_id>/      one atomic Parquet file per finished run (the checkpoints)
+work/                   scratch for in-flight runs (discarded on every start)
+```
+
+Behaviours to rely on:
+
+- **Resumable.** A rerun skips every shard that validates. Delete a shard to redo that run.
+- **Loud on inconsistency.** A shard with the wrong schema, build, tool version, or one outside the work list stops the campaign.
+- **Atomic.** A shard is written to `.tmp`, fsynced, read back and compared, then renamed.
+- **Deterministic order.** Matrix order (config, then `hog`, then `depth`), then site, then `k`, independent of the spec's order.
+- **Unique keys.** `(build_id, site_id, k)` is unique. `build_id` is the ELF's SHA-256, and `site_id` embeds the site address.
+- **`T0a` reruns.** A run whose panic never reached the unwinder is retried up to twice, then kept with `terminal = T0a`.
+
+## The oracle
+
+What each run is judged on, and what is deliberately left empty (details in `pilot/P05_oracle_derivability.md`):
+
+| Field | Status |
+|---|---|
+| `s_state`, `l_others`, `max_blocked_icount`, `t0` to `t3`, `terminal`, `label` | derived |
+| `l_replacement`, `recovered` | derived for restartable configs, `None` for `B0` |
+| `s_read`, `s_isolation`, `d_out`, `missed_deadlines`, `detected`, `t4` | `None`: the available evidence cannot decide them |
+
+## Rules of the repo
+
+These are enforced by `CLAUDE.md`, `scripts/facts_check.py` and the gates:
+
+- **FACT ledger.** Every claim about Hopter, QEMU or the board that code depends on lives in `docs/facts.md` with a source location, and code cites it as `FACT-xxx`. Unverified behaviour is never coded against.
+- **One QEMU launcher.** `host/ppe/qemu/launch.py` is the only place a QEMU command is built. It always passes `-icount shift=0,align=off,sleep=off` (`adr/ADR-003`).
+- **No timing claims from QEMU.** Times are instruction counts. A *hang* is decided by a wall-clock timeout, so a loaded machine can produce false hangs; run campaigns with spare cores, and recheck any hang whose `l_others` is true.
+- **Frozen inputs stay frozen.** `specs/campaign/*` and `prereg/` are not edited after the freeze tag, and validation expectations are never loosened to pass a test.
+- **Strict typing.** `mypy --strict` with no `# type: ignore`.
+
+## Quality gates
+
+```sh
+python3 scripts/facts_check.py
+uv run --project host ruff check host/ppe
+uv run --project host mypy --config-file host/pyproject.toml --strict host/ppe
+uv run --project host pytest host/tests/ validation/test_V7_campaign.py
+```
+
+| Gate | Checks |
+|---|---|
+| V1 | boot and baseline determinism |
+| V2 | static scanner finds the expected sites |
+| V3 | memtrace plugin is deterministic |
+| V4 | injection harness and Task layout |
+| V5 | oracle on real and corrupted runs |
+| V7 | campaign: resume idempotency, unique keys, no missing derivable fields, schema validation, core pinning |
+
+V6 (QEMU against hardware) and V8 (seeded recovery bugs) are not implemented yet. The blueprint's own definition of V7 (triage homogeneity) is not what `validation/test_V7_campaign.py` tests.
+
+## Layout
+
+```
+firmware/         F10 workload (Rust, Hopter): configs and the hog/deep features
+host/ppe/         Python package
+  schemas/        pydantic records (Site, Point, Outcome, RunRecord)
+  scanner/        static panic-site scanner
+  qemu/           launcher and memtrace reader
+  inject/         GDB-RSP and QMP clients, replay injector
+  oracle/         classifier and batch scorer
+  campaign/       orchestrator, shards, spec
+plugins/memtrace/ QEMU TCG plugin (C)
+validation/       gates V1 to V5 and V7
+specs/campaign/   campaign specs
+docs/             blueprint, proposal, FACT ledger
+adr/              architecture decision records
+pilot/            source-cited evidence behind the facts
+```
+
+## Not done yet
+
+- The preregistration (`prereg/`) and a freeze tag. `matrix_16.json`, including its `ks` and 120 s horizon, is a working spec, not a preregistered one.
+- The `B2c` dirty-flag wrapper, the board target (`bsp-stm32f412`), the hardware injector and V6, the seeded-bug builds and V8, triage and statistics.
+- Real values for `s_read`, `s_isolation`, `d_out` and `detected`, which need frames or object values the current evidence does not contain.
