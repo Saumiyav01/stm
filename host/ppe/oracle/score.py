@@ -12,10 +12,20 @@ from pathlib import Path
 import pyarrow.parquet as pq
 
 from ppe.inject.campaign import run_dir, signature, write_parquet
-from ppe.inject.layout import MUTEX_OWNER_PTR, MUTEX_SYMBOL, read_final
+from ppe.inject.layout import MUTEX_OWNER_PTR, MUTEX_SYMBOL, FinalState, read_final
 from ppe.oracle.classify import classify
-from ppe.qemu.memtrace import read_trace, symbol_addrs
+from ppe.qemu.memtrace import TraceRecord, read_trace, symbol_addrs
 from ppe.schemas.models import RunRecord
+
+
+def score_record(record: RunRecord, trace: list[TraceRecord], golden: list[TraceRecord],
+                 final: FinalState, owner_addr: int) -> RunRecord:
+    """The record with its oracle Outcome and the signature recomputed from it."""
+    outcome = classify(record, trace, golden, final, owner_addr)
+    return RunRecord(
+        build_id=record.build_id, tool_version=record.tool_version, run_id=record.run_id,
+        point=record.point, outcome=outcome, signature=signature(outcome, record.point),
+        seed=record.seed, wall_s=record.wall_s, qemu_cmdline=record.qemu_cmdline)
 
 
 def score_file(runs: Path, traces: Path, elf: Path, out: Path) -> list[RunRecord]:
@@ -28,12 +38,8 @@ def score_file(runs: Path, traces: Path, elf: Path, out: Path) -> list[RunRecord
         if record.build_id != build_id:
             raise ValueError(f"{record.run_id}: recorded for another build than {elf}")
         where = run_dir(traces, record.point.site_id, record.point.k)
-        outcome = classify(record, read_trace(where / "inject.trace"), golden,
-                           read_final(where / "final.json"), owner_addr)
-        scored.append(RunRecord(
-            build_id=record.build_id, tool_version=record.tool_version, run_id=record.run_id,
-            point=record.point, outcome=outcome, signature=signature(outcome, record.point),
-            seed=record.seed, wall_s=record.wall_s, qemu_cmdline=record.qemu_cmdline))
+        scored.append(score_record(record, read_trace(where / "inject.trace"), golden,
+                                   read_final(where / "final.json"), owner_addr))
     write_parquet(scored, out)
     return scored
 

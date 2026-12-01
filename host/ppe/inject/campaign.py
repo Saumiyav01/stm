@@ -82,7 +82,7 @@ def to_record(run: RawRun, point: PlannedPoint, golden: list[TraceRecord], confi
         t={"t0": point.n, "t1": None, "t2": None, "t3": None, "t4": None},
         label="unclassified",
     )
-    return RunRecord(**prov, run_id=f"{config}-{site.site_id}-k{point.k}", point=pt,
+    return RunRecord(**prov, run_id=f"{build_id[:12]}-{config}-{site.site_id}-k{point.k}", point=pt,
                      outcome=outcome, signature=signature(outcome, pt), seed=None, wall_s=run.wall_s,
                      qemu_cmdline=" ".join(run.cmdline))
 
