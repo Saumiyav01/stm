@@ -1,0 +1,6 @@
+third_party/qemu/
+build/
+results/
+.git/
+*.elf
+*.parquet
