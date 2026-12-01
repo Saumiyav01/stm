@@ -45,6 +45,17 @@ def plan_points(golden: list[TraceRecord], sites: list[Site], ks: list[int]) -> 
     return points
 
 
+def run_dir(workdir: Path, site_id: str, k: int) -> Path:
+    return workdir / f"{site_id}-k{k}".replace(":", "_")
+
+
+def signature(outcome: Outcome, point: Point) -> str:
+    """hash(outcome tuple, site, sigma); the derived label is excluded (blueprint 5e)."""
+    return hashlib.sha256(json.dumps(
+        [outcome.model_dump(exclude={"label"}), point.site_id, point.sigma.model_dump()],
+        sort_keys=True).encode()).hexdigest()
+
+
 def _terminal(run: RawRun, golden: list[TraceRecord], n: int) -> Terminal:
     offset = entry_offset(run, n)
     if offset is None or abs(offset) > ENTRY_BOUND or not replays_golden(golden, run):
@@ -71,11 +82,8 @@ def to_record(run: RawRun, point: PlannedPoint, golden: list[TraceRecord], confi
         t={"t0": point.n, "t1": None, "t2": None, "t3": None, "t4": None},
         label="unclassified",
     )
-    digest = hashlib.sha256(json.dumps(
-        [outcome.model_dump(exclude={"label"}), pt.site_id, pt.sigma.model_dump()],
-        sort_keys=True).encode()).hexdigest()
     return RunRecord(**prov, run_id=f"{config}-{site.site_id}-k{point.k}", point=pt,
-                     outcome=outcome, signature=digest, seed=None, wall_s=run.wall_s,
+                     outcome=outcome, signature=signature(outcome, pt), seed=None, wall_s=run.wall_s,
                      qemu_cmdline=" ".join(run.cmdline))
 
 
@@ -94,8 +102,7 @@ def run_campaign(elf: Path, so: Path, config: Config, env: Env, tool_version: st
     runs: list[tuple[RunRecord, RawRun]] = []
     for point in plan_points(golden, sites, ks):
         run = inject(elf, so, point.trigger, point.k,
-                     workdir / f"{point.trigger.site.site_id}-k{point.k}".replace(":", "_"),
-                     horizon_s)
+                     run_dir(workdir, point.trigger.site.site_id, point.k), horizon_s)
         runs.append((to_record(run, point, golden, config, env, build_id, tool_version), run))
     write_parquet([record for record, _ in runs], out)
     return runs

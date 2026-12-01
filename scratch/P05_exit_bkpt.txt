@@ -1,0 +1,15 @@
+# B0 (build/thumbv7em-none-eabihf/B0/f10.elf)
+ 8001bd4:	2126      	moveq	r1, #38	; 0x26
+ 8001bd6:	2018      	movs	r0, #24
+ 8001bd8:	f2c0 0102 	movt	r1, #2
+ 8001bdc:	beab      	bkpt	0x00ab
+ 8001bde:	e7fe      	b.n	8001bde <__main_trampoline+0x324>
+# B1r
+ 8002930:	2126      	moveq	r1, #38	; 0x26
+ 8002932:	2018      	movs	r0, #24
+ 8002934:	f2c0 0102 	movt	r1, #2
+ 8002938:	beab      	bkpt	0x00ab
+ 800293a:	e7fe      	b.n	800293a <__main_trampoline+0x42c>
+# count of 'bkpt 0xab' followed by 'b.n .' (abbefee7 bytes in .text) per ELF:
+B0 1
+B1r 1

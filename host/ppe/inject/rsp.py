@@ -106,6 +106,11 @@ class Gdb:
     def clear_breakpoint(self, addr: int) -> None:
         self._ok(f"z0,{addr:x},2")
 
+    def interrupt(self, timeout_s: float) -> str:
+        """Halt a running target (after `cont` timed out) and return the stop reply."""
+        self._sock.sendall(b"\x03")
+        return self._recv(timeout_s)
+
     def cont(self, timeout_s: float) -> Stop:
         """Resume and wait up to `timeout_s` wall seconds; raises TimeoutError on a hang."""
         self._send("c")

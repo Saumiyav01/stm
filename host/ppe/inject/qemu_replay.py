@@ -8,7 +8,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ppe.inject.layout import Snapshot, take_snapshot
+from elftools.elf.elffile import ELFFile
+
+from ppe.inject.layout import FinalState, Snapshot, take_final, take_snapshot, write_final
 from ppe.inject.qmp import Qmp
 from ppe.inject.rsp import LR, PC, Gdb
 from ppe.qemu import launch
@@ -25,6 +27,8 @@ from ppe.schemas.models import Site
 
 BL_SIZE = 4  # Thumb-2 BL/BLX immediate; the scanner only emits those (FACT-SINKS)
 BGE_SIZE = 2  # FACT-P01: prologue ends `bge.n .+8; svc 255`
+# FACT-EXIT: the F10 exit path is the only `bkpt 0xab` followed by `b .` (0xbeab, 0xe7fe)
+EXIT_PATTERN = bytes([0xAB, 0xBE, 0xFE, 0xE7])
 BGE_TARGET = 8  # FACT-P01: the taken branch lands 8 bytes after the `bge.n` (past svc + 2 shorts)
 
 
@@ -45,6 +49,7 @@ class RawRun:
     trigger: Trigger
     k: int
     snapshot: Snapshot
+    final: FinalState
     trace: list[TraceRecord]
     timed_out: bool
     returncode: int | None
@@ -52,12 +57,30 @@ class RawRun:
     wall_s: float
 
 
+def trigger_pc(cls: str, addr: int) -> int:
+    return addr - BGE_SIZE if cls == "S2" else addr
+
+
+def exit_breakpoint(elf: Path) -> int:
+    """Address of the semihosting exit `bkpt` (FACT-EXIT), where the final RAM is read."""
+    with elf.open("rb") as f:
+        text = ELFFile(f).get_section_by_name(".text")
+        if text is None:
+            raise ValueError(f"{elf}: no .text")
+        code: bytes = text.data()
+        base: int = text["sh_addr"]
+    at = code.find(EXIT_PATTERN)
+    if at < 0 or code.find(EXIT_PATTERN, at + 1) >= 0 or at % 2:
+        raise ValueError(f"{elf}: expected exactly one aligned exit bkpt")
+    return base + at
+
+
 def trigger_for(site: Site) -> Trigger:
     """S2: stop on the prologue's `bge.n` (executed on every call; the `svc` only on overflow)
     and keep LR, so the panic appears in the caller (FACT-P01). Others: stop on the `bl` to the
     panic helper and set LR as that `bl` would; a `bl` to a panic helper does not return, so only k=1 exists."""
     if site.cls == "S2":
-        pc = site.addr - BGE_SIZE
+        pc = trigger_pc(site.cls, site.addr)
         return Trigger(site, pc, None, pc + BGE_TARGET)
     return Trigger(site, site.addr, (site.addr + BL_SIZE) | 1, None)
 
@@ -154,11 +177,21 @@ def inject(elf: Path, so: Path, trigger: Trigger, k: int, workdir: Path,
             gdb.write_reg(PC, entry)
             if gdb.read_reg(PC) != entry & ~1:
                 raise RuntimeError("PC write did not take effect")
+            exit_pc = exit_breakpoint(elf)
+            gdb.set_breakpoint(exit_pc)
             try:
-                gdb.cont(horizon_s)
+                stop = gdb.cont(horizon_s)
             except TimeoutError:
                 timed_out = True
+                gdb.interrupt(10.0)
+                final = take_final(gdb, syms, at_exit=False)
                 qmp.execute("quit")
+            else:
+                if stop.exited or gdb.read_reg(PC) != exit_pc:
+                    raise RuntimeError(f"run ended without stopping at {exit_pc:#x}: {stop}")
+                final = take_final(gdb, syms, at_exit=True)
+                gdb.clear_breakpoint(exit_pc)
+                gdb.cont(horizon_s)
             proc.wait(timeout=30)
         finally:
             if proc.poll() is None:
@@ -168,5 +201,6 @@ def inject(elf: Path, so: Path, trigger: Trigger, k: int, workdir: Path,
                 if c is not None:
                     c.close()
             shutil.rmtree(sockdir)
-    return RawRun(trigger, k, snapshot, read_trace(out), timed_out,
+    write_final(workdir / "final.json", final)
+    return RawRun(trigger, k, snapshot, final, read_trace(out), timed_out,
                   None if timed_out else proc.returncode, cmd, time.monotonic() - start)

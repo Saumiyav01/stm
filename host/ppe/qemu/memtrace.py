@@ -18,6 +18,10 @@ _CTX_SYMBOL = "CUR_TASK_CTXT_PTR"  # FACT-P05
 ENTRY_SYMBOL = re.compile(r"^_ZN6hopter6unwind6unwind18start_unwind_entry17h[0-9a-f]{16}E$")  # FACT-P01B
 
 
+SRAM = range(0x20000000, 0x20020000)  # FACT-MEM
+CCMRAM = range(0x10000000, 0x10010000)  # FACT-MEM
+
+
 class EventKind(IntEnum):
     LOAD = 1
     STORE = 2

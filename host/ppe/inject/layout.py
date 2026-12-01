@@ -1,7 +1,9 @@
 """Live Task/Mutex layout of the F10 builds and decoding of a snapshot (FACT-OFF)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from ppe.inject.rsp import LR, PC, SP, Gdb
 
@@ -44,6 +46,25 @@ class Snapshot:
     mutex_owner_addr: int | None  # address of the Task owning SHARED, if any
 
 
+@dataclass(frozen=True)
+class FinalState:
+    """RAM read at the end of a run: at the exit breakpoint, or at the horizon after a hang."""
+
+    shared_owner: int  # SHARED.owner pointer (FACT-OFF); 0 = unowned
+    at_exit: bool
+
+
+def read_final(path: Path) -> FinalState:
+    raw: object = json.loads(path.read_text())
+    if not isinstance(raw, dict):
+        raise TypeError(f"{path}: not a JSON object")
+    return FinalState(shared_owner=int(raw["shared_owner"]), at_exit=bool(raw["at_exit"]))
+
+
+def write_final(path: Path, final: FinalState) -> None:
+    path.write_text(json.dumps(asdict(final)))
+
+
 def decode_task(raw: bytes) -> TaskView:
     if len(raw) != TASK_SIZE:
         raise ValueError(f"Task is {TASK_SIZE} bytes, got {len(raw)}")
@@ -77,3 +98,7 @@ def take_snapshot(gdb: Gdb, syms: dict[str, int]) -> Snapshot:
         task=decode_task(gdb.read_mem(task_addr, TASK_SIZE)),
         mutex_owner_addr=owner_arc + ARC_HEADER if owner_arc else None,
     )
+
+
+def take_final(gdb: Gdb, syms: dict[str, int], at_exit: bool) -> FinalState:
+    return FinalState(_word(gdb, syms[MUTEX_SYMBOL] + MUTEX_OWNER_PTR), at_exit)
