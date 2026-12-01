@@ -13,6 +13,9 @@ B0 = []
 B1r = []
 B1c = []
 B2c = []
+# Environment factors of E1 (independent of the config; both off = the verified baseline ELFs)
+hog = []
+deep = []
 
 [dependencies]
 hopter = { path = "../third_party/hopter", default-features = false, features = ["unwind"] }

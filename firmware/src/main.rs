@@ -44,7 +44,7 @@ fn body(tag: u32) {
         }
         {
             let mut g = SHARED.lock(); // FACT-MTX
-            *g += 1;
+            bump(&mut g);
         }
         let _ = sleep_ms(PERIOD_MS); // FACT-MAIN
     }
@@ -84,6 +84,8 @@ fn main(_: cortex_m::Peripherals) {
     spawn_task!(high, PRIO_HIGH);
     spawn_task!(med, PRIO_MED);
     spawn_task!(low, PRIO_LOW);
+    #[cfg(feature = "hog")]
+    task::build().set_entry(hog).set_priority(PRIO_HOG).spawn().unwrap(); // FACT-TB
     while PPE_DONE.load(Ordering::SeqCst) < 3 {
         let _ = sleep_ms(PERIOD_MS); // FACT-MAIN
     }
@@ -93,4 +95,75 @@ fn main(_: cortex_m::Peripherals) {
     semihosting::terminate(n == 3 * PERIODS); // FACT-MAIN
     #[cfg(not(feature = "qemu"))]
     loop {}
+}
+
+// ---- environment factors (appended, so no line above shifts and the baseline ELFs stay
+// byte-identical: panic locations embed source line numbers) ----
+
+/// The increment under the lock. With `deep` it runs six call frames below `body`, which keeps
+/// holding the guard across all of them.
+#[cfg(not(feature = "deep"))]
+#[inline(always)]
+fn bump(v: &mut u32) {
+    *v += 1;
+}
+
+#[cfg(feature = "deep")]
+use deep::bump;
+
+#[cfg(feature = "deep")]
+mod deep {
+    /// One frame of the nested path. `black_box` after the call prevents a tail call and the
+    /// local array gives every frame a stack frame of its own (and so a Hopter prologue).
+    macro_rules! frame {
+        ($name:ident, $next:ident) => {
+            #[inline(never)]
+            fn $name(v: &mut u32) {
+                let pad = [0u8; 16];
+                $next(v);
+                core::hint::black_box(&pad);
+            }
+        };
+    }
+
+    frame!(f1, f2);
+    frame!(f2, f3);
+    frame!(f3, f4);
+    frame!(f4, f5);
+    frame!(f5, f6);
+
+    #[inline(never)]
+    fn f6(v: &mut u32) {
+        let pad = [0u8; 16];
+        *v += 1;
+        core::hint::black_box(&pad);
+    }
+
+    #[inline(never)]
+    pub fn bump(v: &mut u32) {
+        f1(v);
+    }
+}
+
+// Medium priority between MED and LOW (smaller = higher, FACT-TB). Never touches SHARED.
+#[cfg(feature = "hog")]
+const PRIO_HOG: u8 = 7; // FACT-TB
+/// CPU burst per period (about 0.3 ms at 1 insn/ns under the icount clock), then it sleeps.
+#[cfg(feature = "hog")]
+const HOG_SPIN: u32 = 50_000;
+#[cfg(feature = "hog")]
+#[no_mangle]
+pub static PPE_HOG_PROGRESS: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(feature = "hog")]
+fn hog() {
+    for _ in 0..PERIODS {
+        for _ in 0..HOG_SPIN {
+            PPE_HOG_PROGRESS.fetch_add(1, Ordering::Relaxed);
+        }
+        let _ = sleep_ms(PERIOD_MS); // FACT-MAIN
+    }
+    loop {
+        let _ = sleep_ms(1000); // FACT-MAIN
+    }
 }

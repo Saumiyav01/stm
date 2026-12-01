@@ -20,11 +20,14 @@ lint:
 elfs:
 	@command -v rustup >/dev/null && rustup toolchain list | grep -q '^segstk-rust' || { \
 		echo "elfs: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
-	@for c in B0 B1r B1c B2c; do \
-		(cd firmware && cargo build --release --features qemu,$$c) || exit 1; \
-		mkdir -p build/thumbv7em-none-eabihf/$$c; \
-		cp firmware/target/thumbv7em-none-eabihf/release/f10 build/thumbv7em-none-eabihf/$$c/f10.elf || exit 1; \
-	done
+	@# variant dir = <config>[-hog][-deep]; the 4 plain configs are the verified baselines
+	@for c in B0 B1r B1c B2c; do for h in "" hog; do for d in "" deep; do \
+		feats=qemu,$$c$${h:+,$$h}$${d:+,$$d}; \
+		dir=build/thumbv7em-none-eabihf/$$c$${h:+-$$h}$${d:+-$$d}; \
+		(cd firmware && cargo build --release --features $$feats) || exit 1; \
+		mkdir -p $$dir; \
+		cp firmware/target/thumbv7em-none-eabihf/release/f10 $$dir/f10.elf || exit 1; \
+	done; done; done
 
 # V6 (QEMU vs hardware) belongs to P6 and is run via the hardware harness.
 $(addprefix gate-,$(GATES)): gate-%:

@@ -1,0 +1,203 @@
+{
+  "campaign": "matrix_16",
+  "tool_version": "1e59afb-dirty",
+  "spec_sha256": "6cc44b4b69d7487cc4c1a9337c4ad2eec99fea517f54dbbb79b9e32da2d54384",
+  "plugin_sha256": "df5628a5d71b64c58dd07005b132a8b3ecbdfd656c66d7ac80d51ea8e3cb014b",
+  "builds": [
+    {
+      "config": "B0",
+      "env": {
+        "hog": false,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B0-deep/f10.elf",
+      "build_id": "0ccc370a03c517099cf538b802d204c5275e6a297e1b15d4bbda827bb41825b4",
+      "sites": 8,
+      "runs": 14,
+      "unreachable": 2
+    },
+    {
+      "config": "B0",
+      "env": {
+        "hog": false,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B0/f10.elf",
+      "build_id": "808eb1cfc1b8cebc04341ae1d09da8e2fb92a8f2b21ced294b67a68f0524cff1",
+      "sites": 2,
+      "runs": 2,
+      "unreachable": 2
+    },
+    {
+      "config": "B0",
+      "env": {
+        "hog": true,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B0-hog-deep/f10.elf",
+      "build_id": "f7fc1c91749fd82db4804a12079b2c262207d2b97a19c86da34d5e29337a3f45",
+      "sites": 8,
+      "runs": 14,
+      "unreachable": 2
+    },
+    {
+      "config": "B0",
+      "env": {
+        "hog": true,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B0-hog/f10.elf",
+      "build_id": "f92fa5ba13a36cc04a1fc0c794d27580e330b598a6b36a02a7863a4b24b6f786",
+      "sites": 2,
+      "runs": 2,
+      "unreachable": 2
+    },
+    {
+      "config": "B1r",
+      "env": {
+        "hog": false,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1r-deep/f10.elf",
+      "build_id": "971ce74a5a119ce08adb9703865503ee59f15ac2efe0084cd016324e48a71bfa",
+      "sites": 8,
+      "runs": 14,
+      "unreachable": 2
+    },
+    {
+      "config": "B1r",
+      "env": {
+        "hog": false,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1r/f10.elf",
+      "build_id": "7dde87ca3bcf92faad61e78405a82bcaf177cb7edbf20b9e438f497125a45e86",
+      "sites": 2,
+      "runs": 2,
+      "unreachable": 2
+    },
+    {
+      "config": "B1r",
+      "env": {
+        "hog": true,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1r-hog-deep/f10.elf",
+      "build_id": "e17318b4d8dc8d4b94e1cf116790f2366ef7761967fa1489f427fcbbea6bd266",
+      "sites": 8,
+      "runs": 14,
+      "unreachable": 2
+    },
+    {
+      "config": "B1r",
+      "env": {
+        "hog": true,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1r-hog/f10.elf",
+      "build_id": "d7dd5d4c8ac5d9caf505b55456325dd2c61b1a78cfa5c7c83358f2f12a9c3fa0",
+      "sites": 2,
+      "runs": 2,
+      "unreachable": 2
+    },
+    {
+      "config": "B1c",
+      "env": {
+        "hog": false,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1c-deep/f10.elf",
+      "build_id": "3974eff2bdd308991e3630794a196492a932cc2cfa7a3f252277da35873802f2",
+      "sites": 8,
+      "runs": 14,
+      "unreachable": 2
+    },
+    {
+      "config": "B1c",
+      "env": {
+        "hog": false,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1c/f10.elf",
+      "build_id": "50d61eeaab6bdfac1c7f9b10540da7ec1de41b261cdeae51477817a4757cb725",
+      "sites": 2,
+      "runs": 2,
+      "unreachable": 2
+    },
+    {
+      "config": "B1c",
+      "env": {
+        "hog": true,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1c-hog-deep/f10.elf",
+      "build_id": "c04bb766e1e973e185e46363e2851453e5bf4455119be8bfe366e157cc61e54e",
+      "sites": 8,
+      "runs": 14,
+      "unreachable": 2
+    },
+    {
+      "config": "B1c",
+      "env": {
+        "hog": true,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1c-hog/f10.elf",
+      "build_id": "4ee999fb20f149737a82092f6d2e220bb21bb7134df7c783400f263fcec6df2c",
+      "sites": 2,
+      "runs": 2,
+      "unreachable": 2
+    },
+    {
+      "config": "B2c",
+      "env": {
+        "hog": false,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B2c-deep/f10.elf",
+      "build_id": "66a36119625548486cd390298a727a65322961ac30d3253e18d7219ff470e274",
+      "sites": 8,
+      "runs": 14,
+      "unreachable": 2
+    },
+    {
+      "config": "B2c",
+      "env": {
+        "hog": false,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B2c/f10.elf",
+      "build_id": "94c518acf1c583859ffffa0826c60f7d4454289ff89e84323f162823b7a981ba",
+      "sites": 2,
+      "runs": 2,
+      "unreachable": 2
+    },
+    {
+      "config": "B2c",
+      "env": {
+        "hog": true,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B2c-hog-deep/f10.elf",
+      "build_id": "3500290c8413a84ab0f051e0a4b21c8ca63cdfe5df13e74be713f8c502791106",
+      "sites": 8,
+      "runs": 14,
+      "unreachable": 2
+    },
+    {
+      "config": "B2c",
+      "env": {
+        "hog": true,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B2c-hog/f10.elf",
+      "build_id": "835da69acb33665d2e965b5dee7368b0ddcabbfb5302deb16b3564d7c4344664",
+      "sites": 2,
+      "runs": 2,
+      "unreachable": 2
+    }
+  ],
+  "runs": 128,
+  "dataset": "campaign_runs.parquet",
+  "dataset_sha256": "f78362492bc5ba2b18275656d9332cc475b01135a99a37097b2bdd5b79ae1cab"
+}

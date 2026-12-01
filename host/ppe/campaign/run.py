@@ -220,11 +220,10 @@ def run_campaign(spec: CampaignSpec, spec_sha256: str, root: Path, so: Path, too
             executed += 1
             cpus.update(done.cpus)
             if executed == BUDGET_RUNS:
-                per_run = (time.monotonic() - start) / executed
-                print(f"budget: {executed} runs in {time.monotonic() - start:.0f}s; "
-                      f"{len(pending) - executed} left, about "
-                      f"{per_run * (len(pending) - executed) / workers / 3600:.2f} h on "
-                      f"{workers} workers", flush=True)
+                elapsed = time.monotonic() - start  # wall time per finished run, all workers
+                left = len(pending) - executed
+                print(f"budget: {executed} runs in {elapsed:.0f}s; {left} left, about "
+                      f"{elapsed / executed * left / 3600:.2f} h on {workers} workers", flush=True)
     return Summary(executed, skipped, frozenset(cpus),
                    _merge(spec, spec_sha256, root, so, tool_version, builds, sites, counts, jobs))
 

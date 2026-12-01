@@ -1,0 +1,151 @@
+{
+  "name": "matrix_16",
+  "builds": [
+    {
+      "config": "B0",
+      "env": {
+        "hog": false,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B0/f10.elf"
+    },
+    {
+      "config": "B0",
+      "env": {
+        "hog": false,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B0-deep/f10.elf"
+    },
+    {
+      "config": "B0",
+      "env": {
+        "hog": true,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B0-hog/f10.elf"
+    },
+    {
+      "config": "B0",
+      "env": {
+        "hog": true,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B0-hog-deep/f10.elf"
+    },
+    {
+      "config": "B1r",
+      "env": {
+        "hog": false,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1r/f10.elf"
+    },
+    {
+      "config": "B1r",
+      "env": {
+        "hog": false,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1r-deep/f10.elf"
+    },
+    {
+      "config": "B1r",
+      "env": {
+        "hog": true,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1r-hog/f10.elf"
+    },
+    {
+      "config": "B1r",
+      "env": {
+        "hog": true,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1r-hog-deep/f10.elf"
+    },
+    {
+      "config": "B1c",
+      "env": {
+        "hog": false,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1c/f10.elf"
+    },
+    {
+      "config": "B1c",
+      "env": {
+        "hog": false,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1c-deep/f10.elf"
+    },
+    {
+      "config": "B1c",
+      "env": {
+        "hog": true,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1c-hog/f10.elf"
+    },
+    {
+      "config": "B1c",
+      "env": {
+        "hog": true,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B1c-hog-deep/f10.elf"
+    },
+    {
+      "config": "B2c",
+      "env": {
+        "hog": false,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B2c/f10.elf"
+    },
+    {
+      "config": "B2c",
+      "env": {
+        "hog": false,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B2c-deep/f10.elf"
+    },
+    {
+      "config": "B2c",
+      "env": {
+        "hog": true,
+        "depth": "shallow"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B2c-hog/f10.elf"
+    },
+    {
+      "config": "B2c",
+      "env": {
+        "hog": true,
+        "depth": "deep"
+      },
+      "elf": "build/thumbv7em-none-eabihf/B2c-hog-deep/f10.elf"
+    }
+  ],
+  "funcs": [
+    "f10::body",
+    "f10::deep::f1",
+    "f10::deep::f2",
+    "f10::deep::f3",
+    "f10::deep::f4",
+    "f10::deep::f5",
+    "f10::deep::f6"
+  ],
+  "classes": [
+    "S2",
+    "S1"
+  ],
+  "ks": [
+    1,
+    3
+  ],
+  "horizon_s": 120
+}
