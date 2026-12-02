@@ -35,8 +35,9 @@ from ppe.oracle.replay import (
     t3_marker,
 )
 from ppe.oracle.switch import (
+    ExtentResult,
     SwitchResult,
-    amended_ranges,
+    check_extent,
     check_switch,
     exception_return_pcs,
     functions,
@@ -50,7 +51,7 @@ from ppe.qemu.memtrace import symbol_addrs
 class Prepared:
     env: CellEnv
     copyout_sp_off: int
-    eps: int  # measured on the golden pair, applied to every cell
+    eps: int  # largest shift residual of the golden pair; reported, not a validity rule
     golden_residuals: dict[str, list[int]]
     golden_hash: str  # Pass-2 trace hash of the reference stopped golden run
 
@@ -75,14 +76,14 @@ def prepare(elf: Path, so: Path, workdir: Path, horizon_s: float = 120.0) -> Pre
     workdir.mkdir(parents=True, exist_ok=True)
     off = measure_copyout_offset(elf, so, workdir, horizon_s)
     zero = GoldenRef(0, 0)
-    env = CellEnv(elf, so, workdir, calib_spec(elf, off, 0), zero, zero, horizon_s)
+    env = CellEnv(elf, so, workdir, calib_spec(elf, off), zero, zero, horizon_s)
     p1, p2, markers = _golden_pair(env, "golden")
     ck = env.spec.checkpoint_markers[0]
     by = {m.name: m for m in markers}
     resid = shift_residuals(markers, p1.trace, p2.trace)
     eps = max((abs(x) for v in resid.values() for x in v), default=0)
     from ppe.oracle.calib import trace_hash
-    full = replace(env, spec=calib_spec(elf, off, eps),
+    full = replace(env, spec=calib_spec(elf, off),
                    golden_unstopped=golden_ref(marker_hits(p1.trace, by[ck])),
                    golden_stopped=golden_ref(marker_hits(p2.trace, by[ck])))
     return Prepared(full, off, eps, resid, trace_hash(p2))
@@ -104,17 +105,17 @@ def run_matrix(env: CellEnv, cells: Sequence[Cell], workers: int) -> list[CellRe
 
 
 # golden runs: Pass 1 of the golden firmware is computed once per worker process and ELF
-_PAIRS: dict[Path, tuple[MarkerPass, list[Marker]]] = {}
+_PAIRS: dict[Path, tuple[MarkerPass, MarkerPass, list[Marker]]] = {}
 
 
 def _golden_job(args: tuple[CellEnv, str]) -> GoldenResult:
     env, tag = args
     own = replace(env, workdir=env.workdir / f"w{os.getpid()}")
     if env.elf not in _PAIRS:
-        p1, _, markers = _golden_pair(own, "ref")
-        _PAIRS[env.elf] = (p1, markers)
-    p1, markers = _PAIRS[env.elf]
-    return run_golden_stopped(own, tag, p1, markers)
+        p1, p2, markers = _golden_pair(own, "ref")
+        _PAIRS[env.elf] = (p1, p2, markers)
+    p1, p2, markers = _PAIRS[env.elf]
+    return run_golden_stopped(own, tag, p1, p2, markers)
 
 
 def _prepare_job(args: tuple[Path, Path, Path]) -> Prepared:
@@ -125,7 +126,7 @@ def _ticks_job(args: tuple[Path, Path, Path]) -> list[int]:
     return measure_tick_per_stop(*args)
 
 
-def _switch_job(prep: Prepared) -> tuple[SwitchResult, SwitchResult, list[str]]:
+def _switch_job(prep: Prepared) -> tuple[SwitchResult, ExtentResult]:
     return cal_switch(prep)
 
 
@@ -140,12 +141,12 @@ class V3pData:
     golden: dict[str, list[GoldenResult]]
     tick_deltas: list[int]  # Hopter ticks between entry and return stop of one read
     switch_literal: SwitchResult
-    switch_amended: SwitchResult
-    switch_kernel_amended: list[str]
+    switch_extent: ExtentResult
 
 
-def cal_switch(prep: Prepared) -> tuple[SwitchResult, SwitchResult, list[str]]:
-    """CAL-SWITCH on an unstopped golden run of one ELF, literal and amended kernel sets."""
+def cal_switch(prep: Prepared) -> tuple[SwitchResult, ExtentResult]:
+    """CAL-SWITCH on an unstopped golden run of one ELF: literal ranges (FACT-CTXSTORE) and
+    the amended dynamic-extent rule."""
     env = prep.env
     funcs = functions(env.elf)
     entry = next(f.lo for f in funcs if f.name == "PendSV")
@@ -157,10 +158,8 @@ def cal_switch(prep: Prepared) -> tuple[SwitchResult, SwitchResult, list[str]]:
     ring = syms[env.spec.o1_symbol] + env.spec.ring_off
     mp = run_marker_pass(elf, env.so, [entry, *returns], Pass2Observer(env.spec, [], ring),
                          env.workdir / "switch", env.horizon_s)
-    amended = amended_ranges(funcs, mp.trace, entry, returns)
     return (check_switch(mp.trace, funcs, literal_ranges(funcs), entry, returns),
-            check_switch(mp.trace, funcs, amended, entry, returns),
-            sorted(f.name for f in amended))
+            check_extent(mp.trace, funcs, entry, returns))
 
 
 def collect_v3p(build: Path, so: Path, workdir: Path, golden_runs: int, workers: int,
@@ -181,6 +180,6 @@ def collect_v3p(build: Path, so: Path, workdir: Path, golden_runs: int, workers:
         switch_fut = pool.submit(_switch_job, prepared[matrix_config])
         cells = [f.result() for f in cell_futs]
         golden = {c: [f.result() for f in fs] for c, fs in gold_futs.items()}
-        ticks, (lit, amd, names) = tick_fut.result(), switch_fut.result()
+        ticks, (lit, ext) = tick_fut.result(), switch_fut.result()
     return V3pData({c: hashlib.sha256(e.read_bytes()).hexdigest() for c, e in elfs.items()},
-                   prepared, cells, matrix_config, golden, ticks, lit, amd, names)
+                   prepared, cells, matrix_config, golden, ticks, lit, ext)
