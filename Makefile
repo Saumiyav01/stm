@@ -1,5 +1,6 @@
 PY ?= python3
-GATES := V1 V2 V3 V4 V5 V6 V7 V8
+# Revision 8 gates: V1-V5, V2' V3' (no suite yet), R, V6, V7 (abstraction), V8-lite, V9 (campaign mechanics)
+GATES := V1 V2 V3 V4 V5 V6 V7 V8 V9 R
 
 .PHONY: facts-check test lint elfs $(addprefix gate-,$(GATES))
 
@@ -29,7 +30,8 @@ elfs:
 		cp firmware/target/thumbv7em-none-eabihf/release/f10 $$dir/f10.elf || exit 1; \
 	done; done; done
 
-# V6 (QEMU vs hardware) belongs to P6 and is run via the hardware harness.
+# V6 (QEMU vs hardware) is outside paper 1 (P9). V9 is the former V7 (campaign mechanics).
+# V7 is now the abstraction measurement gate (proposal Section 3.3); V8 is V8-lite.
 $(addprefix gate-,$(GATES)): gate-%:
 	@ls validation/test_$*_*.py >/dev/null 2>&1 || { echo "gate-$*: no validation suite yet (validation/test_$*_*.py)"; exit 1; }
 	$(PY) -m pytest validation/test_$*_*.py

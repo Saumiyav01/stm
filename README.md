@@ -60,7 +60,7 @@ make elfs                            # 16 firmware variants
 make -C plugins/memtrace             # QEMU memtrace plugin (memtrace.so)
 make facts-check                     # every FACT cited in code exists and is verified
 uv run --project host pytest host/tests/        # unit tests
-make gate-V5                         # a validation gate (V1..V5, V7 exist)
+make gate-V5                         # a validation gate (V1..V5 and V9 exist)
 ```
 
 ## Running a campaign
@@ -126,7 +126,7 @@ These are enforced by `CLAUDE.md`, `scripts/facts_check.py` and the gates:
 python3 scripts/facts_check.py
 uv run --project host ruff check host/ppe
 uv run --project host mypy --config-file host/pyproject.toml --strict host/ppe
-uv run --project host pytest host/tests/ validation/test_V7_campaign.py
+uv run --project host pytest host/tests/ validation/test_V9_campaign.py
 ```
 
 | Gate | Checks |
@@ -136,9 +136,9 @@ uv run --project host pytest host/tests/ validation/test_V7_campaign.py
 | V3 | memtrace plugin is deterministic |
 | V4 | injection harness and Task layout |
 | V5 | oracle on real and corrupted runs |
-| V7 | campaign: resume idempotency, unique keys, no missing derivable fields, schema validation, core pinning |
+| V9 | campaign mechanics: resume idempotency, unique keys, no missing derivable fields, schema validation, core pinning |
 
-V6 (QEMU against hardware) and V8 (seeded recovery bugs) are not implemented yet. The blueprint's own definition of V7 (triage homogeneity) is not what `validation/test_V7_campaign.py` tests.
+Gate numbering follows proposal revision 8: V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9. The campaign-mechanics gate that used to be called V7 is now **V9**. Not implemented yet: V2′, V3′, R, V6 (QEMU against hardware, outside paper 1), V7 (abstraction measurements, proposal Section 3.3) and V8-lite (seeded bug 1).
 
 ## Layout
 
@@ -152,9 +152,9 @@ host/ppe/         Python package
   oracle/         classifier and batch scorer
   campaign/       orchestrator, shards, spec
 plugins/memtrace/ QEMU TCG plugin (C)
-validation/       gates V1 to V5 and V7
+validation/       gates V1 to V5 and V9
 specs/campaign/   campaign specs
-docs/             blueprint, proposal, FACT ledger
+docs/             blueprint, proposal (rev 8), FACT ledger; archive/ holds rev 5
 adr/              architecture decision records
 pilot/            source-cited evidence behind the facts
 ```

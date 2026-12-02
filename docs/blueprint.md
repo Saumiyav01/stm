@@ -4,9 +4,36 @@ Hopter Panic-Point Enumeration — Software
 Blueprint & Claude Code Playbook
 ​Dec 1, 2026 · ​sam
 
+> **Revision 8 alignment (supersedes the sections it names; this block wins on conflict).**
+> Canonical research design: `docs/proposal.md` (rev 8). Revision 5 is in `docs/archive/proposal_rev5.md`.
+> Pilot evidence is untouched: `firmware/src/main.rs` and `data/manifest.json` (128 runs, prologue injection only).
+>
+> **Gate numbering (rev 8, Section 9):** V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9.
+> | Gate | Meaning in rev 8 | Suite |
+> |---|---|---|
+> | V1–V5 | as in Part 1 (boot determinism, scanner, memtrace, injection, oracle); V1 and V5 are rerun on `f10m` with the schedule check on the Pass-2 trace | `validation/test_V{1..5}_*.py` |
+> | V2′ | injection equivalence: (P, X) concurrent with R; (Pd, E) after R | not yet written |
+> | V3′ | oracle calibration incl. determinism-under-stops and per-marker-kind SysTick shift | not yet written |
+> | R | scanner recall on the benchmark crate, after the five scanner fixes | not yet written |
+> | V6 | QEMU vs hardware, outside paper 1 (P9) | not yet written |
+> | V7 | abstraction measurements (state class, proposal Section 3.3). **Not** the old blueprint "triage homogeneity" and **not** campaign mechanics | not yet written |
+> | V8-lite | seeded bug 1 only (publish-before-write in O1); bugs 3 and 4 deferred | not yet written |
+> | V9 | campaign mechanics (former V7): resume idempotency, unique keys, derivable fields, schema validation, core pinning | `validation/test_V9_campaign.py` |
+>
+> **Phases (replace the serial P0–P7 chain for new work).** Three parallel workstreams join at `f10m`:
+> - **P8a** (workstream A, oracle): ADR-004 two-pass replay, calibration firmware, V3′, V2′(P, X).
+> - **P8b** (workstream B, scanner): five scanner fixes, benchmark crate, compiler variation, decision-point triggers, gate R, V2′(Pd, E).
+> - **P8c** (join): `f10m` (O1 only), stop-matched controls, V1 and V5 rerun, E1 dry run (also measures the H2 bound); exit gates V1, V5, V7.
+> - **P8d**: V8-lite, triage, H1–H3 statistics, preregistration, freeze tag, E1 record run.
+> - **P9** (outside paper 1): STM32F412 spot-check, V6.
+>
+> **Removed from paper 1 (moved to proposal Section 13):** O2 (`StagedObj`, `O2Guard`), both readers, the `B2c` configuration (dirty-flag wrapper), RQ3, V-ORD, the Loom model, the heartbeat-lies fixture and the bit-band mapping. Wherever the text below describes `O2`, `B2c`, `RQ3` or the heartbeat-lies test as in scope, read it as deferred. The `B2c` ELF variants already built for the pilot remain as pilot artifacts; `f10m` has O1 only and three configs (B0, B1r, B1c). The `-hog`/`-deep` matrix is unchanged.
+>
+> **ADR-004 (two-pass replay oracle, proposal Section 5.1).** Replaces any plan to upgrade QEMU to 9.2.0 for value access (that route is now ADR-004b, an optional speed-up). Pass 1 injects and runs the memtrace plugin v1, recording PC hit counts and marker icounts. Pass 2 repeats the run with the same injection and locates each marker (`o1_read_entry`, `o1_read_return`, `t3`, horizon) by **breakpoint on the marker PC**, never by Pass-1 icount; the only GDB action at a stop is a memory read of the watched ranges. Pass-1 icount is a sanity bound of 188 × stops + ε (FACT-RSP, approximate; ε from V3′). Every run in a comparison, including its stop-matched control, uses the same stop schedule. A run is `oracle-invalid` (never a recovery failure) if a marker PC is hit an unexpected number of times, a hit leaves the sanity bound, or the determinism check fails on a marker-independent predicate; invalid rate is capped at 5% per cell (preregistered) and always reported. The determinism check does not cover `S_read`; that rests on V3′ calibration cases. Cost: at least 2× the runs of a one-pass design. `oracle/` still never reads heartbeat counters or target logs. The ADR file `adr/ADR-004-two-pass-replay.md` is a separate step.
+
 How to read this blueprint
 The build is six modules in three languages: Rust for firmware, Python for host tooling, C
-for one QEMU plugin. Every module ends in an automated gate (V1–V8) that must pass on
+for one QEMU plugin. Every module ends in an automated gate (V1–V5, V2′, V3′, R, V7, V8-lite, V9; see the rev 8 block above) that must pass on
 deterministic QEMU before the next module starts.
 Fixed now: repo layout, schemas, module boundaries, gate definitions, Claude Code
 workflow. None of these depend on Hopter internals.
@@ -905,7 +932,7 @@ while a seeded fault corrupts O2. The oracle must report S-state false regardles
 counter; a unit test asserts the counter is not an input to classify .
 
 Module 6 — Validation suite, campaign orchestrator, statistics
-Output: make gate-V1 … make gate-V8 , ppe campaign run specs/campaign/E1.yaml ,
+Output: make gate-V1 … make gate-V9 (rev 8 numbering) , ppe campaign run specs/campaign/E1.yaml ,
 and analysis scripts that regenerate every thesis table from Parquet. Gate: all V-gates
 green on the frozen build before pre-registration is filed.
 6a. Validation suite ( validation/ , pytest, one file per V)
@@ -968,7 +995,7 @@ Automated check
 
 Pass rule
 
-V7
+V7 (superseded by rev 8: triage-homogeneity check is not a gate; V7 is now abstraction measurements)
 
 Partition by (s, σ); representative + 2
 random members
@@ -976,7 +1003,7 @@ random members
 ≥ 95 % homogeneous or no pruning
 claim
 
-V8
+V8 (rev 8: V8-lite, seeded bug 1 only)
 
 seeded-bug-1..5 builds (e.g. Drop that
 
@@ -1044,7 +1071,7 @@ The CLAUDE.md file (repo root)
 ## Ground truth, in order of authority
 1. Source of third_party/hopter at the pinned commit (FACT-000).
 2. docs/facts.md entries with status `verified`.
-3. Proposal rev 5 (docs/proposal.pdf) for research design only.
+3. Proposal rev 8 (docs/proposal.md) for research design only.
 Your training data is NOT a source for Hopter, QEMU plugin APIs,
 probe-rs flags, or STM32F412 register addresses.
 ## Hard rules
