@@ -124,12 +124,12 @@ def ring_offset(elf: Path) -> int:
     return at
 
 
-def calib_spec(elf: Path, copyout_sp_off: int, shift_eps: int) -> OracleSpec:
+def calib_spec(elf: Path, copyout_sp_off: int) -> OracleSpec:
     return OracleSpec(
         o1_symbol="O1", ring_off=ring_offset(elf), head_off=0, tail_off=4, slots_off=8,
         n_slots=16, rec_size=REC_SIZE, seq_off=0, crc_off=CRC_COVERED, copyout_sp_off=copyout_sp_off,
         entry_marker="o1_read_entry", return_marker="o1_read_return",
-        checkpoint_markers=("o1_ckpt",), shift_eps=shift_eps)  # offsets: #[repr(C)] Ring/Rec
+        checkpoint_markers=("o1_ckpt",))  # offsets: #[repr(C)] Ring/Rec
 
 
 def tick_addr(elf: Path) -> int:
@@ -153,7 +153,7 @@ class _OffsetProbe(Pass2Observer):
 def measure_copyout_offset(elf: Path, so: Path, workdir: Path, horizon_s: float = 120.0) -> int:
     """Run the golden cell with stops and return the one SP offset every read agrees on."""
     syms = symbol_addrs(elf)
-    spec = calib_spec(elf, 0, 0)
+    spec = calib_spec(elf, 0)
     ms = spec_markers(spec, syms, LOG_MARKERS)
     gold = patch_params(elf, workdir / "offset.elf", GOLDEN.params())
     obs = _OffsetProbe(spec, ms, syms["O1"] + spec.ring_off)
@@ -182,7 +182,7 @@ def measure_tick_per_stop(elf: Path, so: Path, workdir: Path,
     separates them; the ticks that elapse are the ones the debugger stops add. Between the two
     reads there are two stops (the hop after the entry stop, then the return stop)."""
     syms = symbol_addrs(elf)
-    spec = calib_spec(elf, 0, 0)
+    spec = calib_spec(elf, 0)
     ms = spec_markers(spec, syms, LOG_MARKERS)
     gold = patch_params(elf, workdir / "tick.elf", GOLDEN.params())
     obs = _TickProbe(spec, ms, syms["O1"] + spec.ring_off)
@@ -320,6 +320,16 @@ def _passes(env: CellEnv, cell: Cell, tag: str) -> tuple[MarkerPass, MarkerPass,
     return p1, p2, markers
 
 
+def _repeat_pass2(env: CellEnv, cell: Cell, tag: str, markers: list[Marker]) -> MarkerPass:
+    """A second Pass 2 with identical inputs, for the repeatability check (proposal 5.1)."""
+    syms = symbol_addrs(env.elf)
+    elf = patch_params(env.elf, env.workdir / f"{tag}.elf", cell.params())
+    sites = [m.pc for m in markers if m.name != "t3"]
+    ring = syms[env.spec.o1_symbol] + env.spec.ring_off
+    return run_marker_pass(elf, env.so, sites, Pass2Observer(env.spec, markers, ring),
+                           env.workdir / f"{tag}.p2b", env.horizon_s)
+
+
 def trace_hash(mp: MarkerPass) -> str:
     h = hashlib.sha256()
     for r in mp.trace:
@@ -331,10 +341,13 @@ def run_cell(env: CellEnv, cell: Cell, tag: str) -> CellResult:
     p1, p2, markers = _passes(env, cell, tag)
     spec = env.spec
     by = {m.name: m for m in markers}
-    reasons = invalid_reasons(markers, p2.events, p1.trace, p2.trace, spec,
+    p2b = _repeat_pass2(env, cell, tag, markers)
+    reasons = invalid_reasons(markers, p2.events, p1.trace, p2.trace, p2b.trace,
                               p2.horizon_ring is not None)
     det = determinism_diff(predicates(p1, markers, spec, cell, env.golden_unstopped),
                            predicates(p2, markers, spec, cell, env.golden_stopped))
+    if det:
+        reasons.append("determinism")
     corrupt, repair = marker_hits(p2.trace, by["calib_corrupt"]), marker_hits(p2.trace, by["calib_repair"])
     window = (corrupt[0], repair[0]) if corrupt and repair else None
     verdicts: list[ReadVerdict] = read_verdicts(p2.events, spec, crc_ok)
@@ -354,7 +367,7 @@ def run_cell(env: CellEnv, cell: Cell, tag: str) -> CellResult:
                     in_win_state_bad = True
     return CellResult(cell, reads, window, reasons, det, in_win_state_bad,
                       shift_residuals(markers, p1.trace, p2.trace), trace_hash(p2),
-                      p1.wall_s + p2.wall_s)
+                      p1.wall_s + p2.wall_s + p2b.wall_s)
 
 
 @dataclass(frozen=True)
@@ -367,8 +380,10 @@ class GoldenResult:
     pass2_hash: str
 
 
-def run_golden_stopped(env: CellEnv, tag: str, p1: MarkerPass, markers: list[Marker]) -> GoldenResult:
-    """One stopped golden run, judged against the Pass-1 trace of the same firmware."""
+def run_golden_stopped(env: CellEnv, tag: str, p1: MarkerPass, p2_ref: MarkerPass,
+                       markers: list[Marker]) -> GoldenResult:
+    """One stopped golden run, judged against the Pass-1 trace and a reference Pass 2 of the same
+    firmware (the repeatability check)."""
     syms = symbol_addrs(env.elf)
     elf = patch_params(env.elf, env.workdir / f"{tag}.elf", GOLDEN.params())
     ring = syms[env.spec.o1_symbol] + env.spec.ring_off
@@ -376,7 +391,7 @@ def run_golden_stopped(env: CellEnv, tag: str, p1: MarkerPass, markers: list[Mar
     p2 = run_marker_pass(elf, env.so, sites, Pass2Observer(env.spec, markers, ring),
                          env.workdir / f"{tag}.p2", env.horizon_s)
     verdicts = read_verdicts(p2.events, env.spec, crc_ok)
-    reasons = invalid_reasons(markers, p2.events, p1.trace, p2.trace, env.spec,
+    reasons = invalid_reasons(markers, p2.events, p1.trace, p2.trace, p2_ref.trace,
                               p2.horizon_ring is not None)
     ring_ok = p2.horizon_ring is not None and ring_state_ok(
         ring_after_t3(p2.events, markers, p2.trace), p2.horizon_ring, env.spec, crc_ok)

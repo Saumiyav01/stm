@@ -44,7 +44,7 @@ BUILD = "a" * 64
 SPEC = OracleSpec(o1_symbol="O1", ring_off=0, head_off=0, tail_off=4, slots_off=8, n_slots=16,
                   rec_size=24, seq_off=0, crc_off=20, copyout_sp_off=0x10,
                   entry_marker="o1_read_entry", return_marker="o1_read_return",
-                  checkpoint_markers=("o1_ckpt",), shift_eps=0)
+                  checkpoint_markers=("o1_ckpt",))
 
 
 def rec(seq: int, payload: int = 7, good: bool = True) -> bytes:
@@ -169,39 +169,47 @@ def events(markers: list[Marker]) -> list[MarkerEvent]:
 
 def test_d_exact_shift_is_valid() -> None:
     p1, p2 = traces()
-    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2, SPEC, True) == []
+    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2, p2, True) == []
 
 
-def test_d_marker_drift_beyond_bound_is_invalid_not_a_failure() -> None:
-    p1, p2 = traces(extra=1)  # one instruction past 188 * stops + eps (eps = 0)
-    reasons = invalid_reasons(MARKERS, events(MARKERS), p1, p2, SPEC, True)
-    assert reasons == ["shift-bound"]
+def test_d_large_uniform_shift_is_not_invalid() -> None:
+    """No icount bound: FACT-TICKSTOP says the shift is not predictable, so size is irrelevant."""
+    p1, p2 = traces(extra=100_000)
+    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2, p2, True) == []
+
+
+def test_d_marker_order_change_is_invalid_not_a_failure() -> None:
+    p1, p2 = traces()
+    swapped = [site(2188, 0x100), site(1000, 0x104), svc(3376, 0x300)]  # return before entry
+    reasons = invalid_reasons(MARKERS, events(MARKERS), p1, swapped, swapped, True)
+    assert reasons == ["marker-order"]
     omega = build_omega(outcome(recovered=False, s_state=False), reasons, None, None)
     assert omega.validity == "oracle-invalid" and omega.r is None and omega.s_state is None
     assert derive_labels(omega) == frozenset()  # never a recovery failure or any other label
 
 
+def test_d_non_repeatable_pass2_is_invalid() -> None:
+    p1, p2 = traces()
+    again = [TraceRecord(r.insn + 7, r.pc, r.addr, r.kind, r.size) for r in p2]
+    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2, again, True) == ["non-repeatable"]
+
+
 def test_d_marker_count_mismatch_is_invalid() -> None:
     p1, p2 = traces()
-    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2[:-1], SPEC, True) == ["marker-count"]
-    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2, SPEC, False) == ["marker-count"]
+    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2[:-1], p2[:-1], True) == ["marker-count"]
+    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2, p2, False) == ["marker-count"]
     # the plugin saw the hit but the driver did not stop there
-    assert invalid_reasons(MARKERS, events(MARKERS)[:-1], p1, p2, SPEC, True) == ["marker-count"]
+    assert invalid_reasons(MARKERS, events(MARKERS)[:-1], p1, p2, p2, True) == ["marker-count"]
 
 
 def test_d_bitband_alias_access_is_invalid() -> None:
     p1, p2 = traces()
     alias = TraceRecord(1500, 0x120, 0x22000004, EventKind.ALIAS, 4)  # FACT-BITBAND
     for a, b in ((p1 + [alias], p2), (p1, p2 + [alias])):
-        reasons = invalid_reasons(MARKERS, events(MARKERS), a, b, SPEC, True)
+        reasons = invalid_reasons(MARKERS, events(MARKERS), a, b, b, True)
         assert "bitband-access" in reasons
     assert derive_labels(build_omega(outcome(), reasons, None, None)) == frozenset()
 
-
-def test_eps_widens_the_bound() -> None:
-    p1, p2 = traces(extra=40)
-    spec = SPEC.model_copy(update={"shift_eps": 40})
-    assert invalid_reasons(MARKERS, events(MARKERS), p1, p2, spec, True) == []
 
 
 def test_determinism_check_ignores_s_read() -> None:
