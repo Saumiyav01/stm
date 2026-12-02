@@ -10,6 +10,11 @@ from ppe.schemas.base import Record
 Config = Literal["B0", "B1r", "B1c", "B2c"]
 SiteClass = Literal["S1", "S2", "S3", "S4"]
 Terminal = Literal["none", "T0a", "T0b", "hang", "reset"]
+Validity = Literal["valid", "oracle-invalid"]
+# proposal 5.1 integrity rule + 5.2 bit-band rule
+InvalidReason = Literal["marker-count", "shift-bound", "bitband-access", "determinism"]
+Label = Literal["recovered-clean", "recovered-with-exposure", "safe-but-stuck",
+                "unsafe-but-running"]
 
 NonNegInt = Annotated[int, Field(ge=0)]
 
@@ -124,3 +129,55 @@ class RunRecord(Record):
             if (rec.build_id, rec.tool_version) != (self.build_id, self.tool_version):
                 raise ValueError(f"{name} provenance differs from run provenance")
         return self
+
+
+class Omega(Record):
+    """Revision 8 outcome tuple (proposal 2.2), one per run, plus the run's validity.
+
+    None = n/a (`l_repl` for B0, `r` for B0) or not evaluated yet (`s_iso`, `d_out`, `m_dl`).
+    A run with validity "oracle-invalid" carries no verdict: every predicate is None and it
+    never yields a label, so it cannot be counted as a recovery failure.
+    """
+
+    s_state: bool | None
+    s_read: bool | None
+    s_iso: bool | None
+    l_others: bool | None
+    l_repl: bool | None
+    d_out: NonNegInt | None  # t4 - t0, instructions (QEMU) or cycles (HW)
+    m_dl: NonNegInt | None
+    r: bool | None
+    t: Terminal
+    validity: Validity
+    invalid_reasons: list[InvalidReason]
+
+    @model_validator(mode="after")
+    def _validity_consistent(self) -> Self:
+        if (self.validity == "valid") != (not self.invalid_reasons):
+            raise ValueError("invalid_reasons must be non-empty exactly when oracle-invalid")
+        if self.validity == "oracle-invalid" and any(
+                v is not None for v in (self.s_state, self.s_read, self.s_iso, self.l_others,
+                                        self.l_repl, self.d_out, self.m_dl, self.r)):
+            raise ValueError("an oracle-invalid run carries no predicate values")
+        return self
+
+
+def derive_labels(o: Omega) -> frozenset[Label]:
+    """Derived labels (proposal 2.2), never stored as the primary result.
+
+    A label is asserted only when the predicates it needs are known; an invalid run has none.
+    `l_repl` n/a (None) is neutral in the conjunction L_others and L_repl.
+    """
+    if o.validity != "valid":
+        return frozenset()
+    out: set[Label] = set()
+    if o.r is True and o.s_state is True and o.s_read is True and o.s_iso is True:
+        out.add("recovered-clean")
+    if o.r is True and o.s_read is False:
+        out.add("recovered-with-exposure")
+    if o.s_state is True and o.s_read is True and (
+            o.l_others is False or o.l_repl is False):
+        out.add("safe-but-stuck")
+    if o.s_state is False and o.l_others is True:
+        out.add("unsafe-but-running")
+    return frozenset(out)

@@ -7,6 +7,8 @@
  *   ctx=<hex>      address of CUR_TASK_CTXT_PTR (FACT-P05), optional
  *   sites=<path>   text file, one hex panic-site address per line, optional
  *
+ * ALIAS events (kind 7) log any access in 0x22000000-0x23FFFFFF (FACT-BITBAND).
+ *
  * Trace: 8-byte magic, then 18-byte little-endian records:
  *   u64 insn   instructions executed so far on the vcpu, including this one
  *   u32 pc     address of the instruction that caused the event
@@ -30,6 +32,8 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 #define SRAM_END  0x20020000u
 #define CCM_BASE  0x10000000u /* FACT-MEM */
 #define CCM_END   0x10010000u
+#define ALIAS_BASE 0x22000000u /* FACT-BITBAND: SRAM bit-band alias */
+#define ALIAS_END  0x24000000u
 
 #define SVC_PREPARE 252u /* FACT-P01B: TaskUnwindPrepare */
 #define SVC_LAND    253u /* FACT-P01B: TaskUnwindLand */
@@ -42,6 +46,7 @@ enum ev_kind {
     EV_SITE = 4,
     EV_UNWIND_ENTRY = 5,
     EV_SVC = 6,
+    EV_ALIAS = 7, /* load/store in the bit-band alias range; addr = alias address */
 };
 
 _Static_assert(sizeof(void *) == 8, "svc udata packing needs a 64-bit host");
@@ -90,6 +95,10 @@ static void mem_cb(unsigned int vcpu, qemu_plugin_meminfo_t info,
     uint8_t size = (uint8_t)(1u << qemu_plugin_mem_size_shift(info));
     bool store = qemu_plugin_mem_is_store(info);
 
+    if (in_range(vaddr, ALIAS_BASE, ALIAS_END)) {
+        emit(EV_ALIAS, pc, (uint32_t)vaddr, size);
+        return;
+    }
     if (!in_range(vaddr, SRAM_BASE, SRAM_END) &&
         !in_range(vaddr, CCM_BASE, CCM_END)) {
         return;
