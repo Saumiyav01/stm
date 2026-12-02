@@ -89,3 +89,16 @@ def patch_params(src: Path, dst: Path, params: CalParams) -> Path:
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(bytes(data))
     return dst
+
+
+def patch_symbol(src: Path, dst: Path, name: str, data: bytes) -> Path:
+    """Copy `src` to `dst` with `data` written over the initial image of symbol `name`."""
+    addr, size = symbol(src, name)
+    if size != len(data):
+        raise ValueError(f"{src}: {name} is {size} bytes, got {len(data)}")
+    at = _file_offset(src, addr, size)
+    image = bytearray(src.read_bytes())
+    image[at:at + size] = data
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(bytes(image))
+    return dst
