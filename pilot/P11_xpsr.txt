@@ -10,3 +10,9 @@ Hits per function, (current task priority, IPSR == 0):
   hopter::interrupt::svc_handler::svc_handler       {(0, False): 54, (4, False): 10}
   hopter::task::segmented_stack::more_stack         {(0, False): 28, (4, False): 21, (5, False): 15}
 The exception handlers (SysTick, PendSV, SVCall) report IPSR != 0, every task-level function IPSR == 0.
+
+Evidence for FACT-O1OWN (owner pointer of the O1 Mutex<Ring> at +4, as for SHARED in FACT-OFF).
+Source: ppe.campaign.point.read_sigma at the first stop of `f10m::push` in f10m-B1r, which main
+executes while it holds the O1 guard (the prefill): victim_prio=0, o1_owner='victim', i.e. the word at
+O1+4 plus ARC_HEADER (8) equals the address of the current Task. At the exit of every run whose
+S_state is true the word is 0 (guard released).
