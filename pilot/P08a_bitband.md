@@ -1,7 +1,8 @@
 # P08a: SRAM bit-band alias on netduinoplus2 (QEMU 6.2.0)
 
-Source: scratch/p8a/bitband.S (assembled with arm-none-eabi-as/ld, link.ld), driven by
-scratch/p8a/bitband_probe.py through host/ppe/qemu/launch.py (ICOUNT flags per ADR-003),
+Source: validation/fixtures/bitband.S (arm-none-eabi-as/ld, bitband.ld), driven through
+host/ppe/qemu/launch.py (the probe script itself was a scratch file and is not kept; the gdb
+read of 0x20000000 below is reproducible with host/ppe/inject/rsp.py at the exit bkpt) (ICOUNT flags per ADR-003),
 memtrace v1 (before EV_ALIAS).
 
 Program: store 1 to 0x22000000 (alias of bit 0 of word 0x20000000), plain load of 0x20000000,

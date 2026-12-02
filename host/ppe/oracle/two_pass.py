@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from ppe.oracle.replay import Marker, MarkerEvent, marker_hits
-from ppe.oracle.ring import CrcOk, ReadSample, read_verdict, ring_invariants_ok
+from ppe.oracle.ring import CrcOk, ReadSample, ReadVerdict, read_verdict, ring_invariants_ok
 from ppe.oracle.spec import OracleSpec
 from ppe.qemu.memtrace import EventKind, TraceRecord
 from ppe.schemas.models import InvalidReason, Omega, Outcome
@@ -30,17 +30,38 @@ def invalid_reasons(markers: Sequence[Marker], events: Sequence[MarkerEvent],
     p1 = {m.name: marker_hits(pass1, m) for m in markers}
     p2 = {m.name: marker_hits(pass2, m) for m in markers}
     stopped = {m.name: sum(1 for e in events if e.marker == m.name) for m in markers}
-    if (not horizon_read or any(len(p1[n]) != len(p2[n]) or len(p2[n]) != stopped[n]
-                                for n in p1)):
+    if (not horizon_read
+            or any(len(p1[m.name]) != len(p2[m.name]) for m in markers)
+            or any(len(p2[m.name]) != stopped[m.name] for m in markers if m.stop)):
         reasons.append("marker-count")
         return reasons  # k-th hits cannot be paired when the counts differ
-    # stops before each hit = marker hits earlier in Pass 2 (each is one gdb stop)
+    # stops before a hit = stopping-marker hits earlier in Pass 2 (each is one gdb stop)
+    is_stop = {m.name: m.stop for m in markers}
     hits = sorted((i2, n, k) for n, v in p2.items() for k, i2 in enumerate(v))
-    for before, (i2, n, k) in enumerate(hits):
+    before = 0
+    for i2, n, k in hits:
         if abs(i2 - p1[n][k]) > SHIFT_PER_STOP * before + spec.shift_eps:
             reasons.append("shift-bound")
             break
+        before += is_stop[n]
     return reasons
+
+
+def shift_residuals(markers: Sequence[Marker], pass1: Sequence[TraceRecord],
+                    pass2: Sequence[TraceRecord]) -> dict[str, list[int]]:
+    """Per marker, for each hit: (icount in Pass 2 - icount in Pass 1) - 188 * stops before it.
+    Zero everywhere means the bound is exact (V3' reports the spread, proposal 5.1)."""
+    p1 = {m.name: marker_hits(pass1, m) for m in markers}
+    p2 = {m.name: marker_hits(pass2, m) for m in markers}
+    if any(len(p1[n]) != len(p2[n]) for n in p1):
+        raise ValueError("marker hit counts differ between passes")
+    is_stop = {m.name: m.stop for m in markers}
+    out: dict[str, list[int]] = {m.name: [] for m in markers}
+    before = 0
+    for i2, n, k in sorted((i2, n, k) for n, v in p2.items() for k, i2 in enumerate(v)):
+        out[n].append(i2 - p1[n][k] - SHIFT_PER_STOP * before)
+        before += is_stop[n]
+    return out
 
 
 def determinism_reasons(unstopped: Outcome, stopped: Outcome) -> list[InvalidReason]:
@@ -51,33 +72,57 @@ def determinism_reasons(unstopped: Outcome, stopped: Outcome) -> list[InvalidRea
     return [] if same else ["determinism"]
 
 
-def s_read(events: Sequence[MarkerEvent], spec: OracleSpec, crc_ok: CrcOk) -> bool:
-    """No accepted read returned an invariant-violating value (5.3), over all return stops."""
+def read_verdicts(events: Sequence[MarkerEvent], spec: OracleSpec,
+                  crc_ok: CrcOk) -> list[ReadVerdict]:
+    """One verdict per `o1_read_return` stop, in order (5.3). A rejected read is not the
+    reference for the next accepted one."""
     prev: int | None = None
+    out: list[ReadVerdict] = []
     for e in events:
         if e.marker != spec.return_marker:
             continue
         if e.read is None:
             raise ValueError("return-marker event without a read")
         v = read_verdict(e.read, prev, spec, crc_ok)
-        if v.exposed:
-            return False
+        out.append(v)
         if v.accepted:
             prev = _seq(e.read, spec)
-    return True
+    return out
+
+
+def s_read(events: Sequence[MarkerEvent], spec: OracleSpec, crc_ok: CrcOk) -> bool:
+    """No accepted read returned an invariant-violating value (5.3), over all return stops."""
+    return not any(v.exposed for v in read_verdicts(events, spec, crc_ok))
 
 
 def _seq(sample: ReadSample, spec: OracleSpec) -> int:
     return int.from_bytes(sample.copyout[spec.seq_off:spec.seq_off + 4], "little")
 
 
-def ring_state_ok(events: Sequence[MarkerEvent], horizon_ring: bytes | None,
-                  t3_stop: int | None, spec: OracleSpec, crc_ok: CrcOk) -> bool:
+def ring_after_t3(events: Sequence[MarkerEvent], markers: Sequence[Marker],
+                  pass2: Sequence[TraceRecord]) -> bytes | None:
+    """The ring image read at the first checkpoint hit after t3, ordered by Pass-2 icount
+    (t3 is not a stop, so stop order says nothing about it). None without t3 or checkpoint."""
+    t3 = next((m for m in markers if m.name == "t3"), None)
+    if t3 is None or not marker_hits(pass2, t3):
+        return None
+    t3_at = marker_hits(pass2, t3)[-1]  # the final SVC 253
+    by_name = {m.name: m for m in markers}
+    later = sorted((marker_hits(pass2, by_name[e.marker])[e.hit - 1], e.stop)
+                   for e in events if e.ring is not None and e.marker in by_name)
+    stops = {e.stop: e for e in events}
+    for icount, stop in later:
+        if icount > t3_at:
+            return stops[stop].ring
+    return None
+
+
+def ring_state_ok(after_t3: bytes | None, horizon_ring: bytes | None, spec: OracleSpec,
+                  crc_ok: CrcOk) -> bool:
     """Ring invariants at the first checkpoint after t3 and at the horizon (S_state, 2.2)."""
     if horizon_ring is None:
         raise ValueError("no horizon read")
-    after = [e for e in events if e.ring is not None and t3_stop is not None and e.stop > t3_stop]
-    rings = ([after[0].ring] if after and after[0].ring is not None else []) + [horizon_ring]
+    rings = ([after_t3] if after_t3 is not None else []) + [horizon_ring]
     return all(ring_invariants_ok(r, spec, crc_ok) for r in rings)
 
 
