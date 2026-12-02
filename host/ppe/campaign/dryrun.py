@@ -1,0 +1,133 @@
+"""E1 dry run on f10m (proposal 9, phase P8c): every build, every reachable (site, first hit of
+each victim task), five runs per point (`ppe.campaign.e1`). One JSON line per point."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, replace
+from functools import cache
+from pathlib import Path
+
+from ppe.campaign.e1 import (
+    BuildCtx,
+    Plan,
+    PointResult,
+    build_ctx,
+    inventory_sites,
+    measure_copyout_offset,
+    plan_points,
+    run_plan,
+)
+from ppe.campaign.point import PointNotReached
+from ppe.inject.qemu_replay import golden_run
+
+NAME = re.compile(r"^f10m-(B0|B1r|B1c)(-hog)?(-deep)?$")
+HORIZON_S = 90.0  # wall seconds; a golden run needs about 15 s, and runs share the host
+
+
+@dataclass(frozen=True)
+class BuildJob:
+    elf: Path
+    so: Path
+    config: str
+    hog: bool
+    depth: str
+    work: Path
+    tool_version: str
+    copyout: int = 0  # SP offset of the reader's copy-out buffer, measured by `prepare`
+
+
+def cell_of(d: Path) -> tuple[str, bool, str]:
+    m = NAME.match(d.name)
+    if m is None:
+        raise ValueError(f"{d}: not an f10m build directory")
+    return m.group(1), m.group(2) is not None, "deep" if m.group(3) else "shallow"
+
+
+def builds(root: Path) -> list[Path]:
+    order = {"B0": 0, "B1r": 1, "B1c": 2}
+    ds = [d for d in root.glob("f10m-*") if (d / "f10m.elf").is_file()]
+    return sorted(ds, key=lambda d: (order[cell_of(d)[0]], cell_of(d)[1], cell_of(d)[2]))
+
+
+def prepare(job: BuildJob) -> tuple[BuildJob, list[Plan]]:
+    """Copy-out offset, golden run, census: the points of this build."""
+    off = measure_copyout_offset(job.elf, job.so, job.work, HORIZON_S)
+    ctx = build_ctx(job.elf, job.so, job.config, job.hog, job.depth, off, job.tool_version)
+    sites = inventory_sites(job.elf)
+    golden = golden_run(job.elf, job.so, sorted({s.dec for s in sites if s.dec}),
+                        job.work / "golden", HORIZON_S)
+    return (replace(job, copyout=off),
+            plan_points(ctx.t, ctx.b, sites, golden, job.work / "plan", HORIZON_S))
+
+
+@cache
+def _ctx(job: BuildJob) -> BuildCtx:
+    return build_ctx(job.elf, job.so, job.config, job.hog, job.depth, job.copyout,
+                     job.tool_version)
+
+
+def run_one(args: tuple[BuildJob, Plan, int]) -> tuple[str, str]:
+    job, plan, n = args
+    ctx = _ctx(job)
+    try:
+        r = run_plan(ctx, plan, job.work / f"pt{n:04d}", HORIZON_S)
+    except PointNotReached as e:
+        return "unreachable", f"{job.config} {plan.site.func}+{plan.site.offset}: {e}"
+    return "ok", r.model_dump_json()
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--build-root", type=Path, default=Path("build/thumbv7em-none-eabihf"))
+    ap.add_argument("--plugin", type=Path, default=Path("plugins/memtrace/memtrace.so"))
+    ap.add_argument("--out", type=Path, default=Path("scratch/dryrun"))
+    ap.add_argument("--tool-version", required=True)
+    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    ap.add_argument("--plan-only", action="store_true")
+    ap.add_argument("--limit", type=int, default=0, help="at most N points per build (0 = all)")
+    args = ap.parse_args(argv)
+    jobs = []
+    for d in builds(args.build_root):
+        cfg, hog, depth = cell_of(d)
+        jobs.append(BuildJob(d / "f10m.elf", args.plugin, cfg, hog, depth, args.out / d.name,
+                             args.tool_version))
+    args.out.mkdir(parents=True, exist_ok=True)
+    rows: list[str] = []
+    unreachable = 0
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        planned = list(pool.map(prepare, jobs))
+        work = []
+        for job, plans in planned:
+            plans = plans[::max(1, -(-len(plans) // args.limit))] if args.limit else plans
+            work += [(job, p, i) for i, p in enumerate(plans)]
+        print(f"{len(work)} points in {len(jobs)} builds", file=sys.stderr, flush=True)
+        for job, plans in planned:
+            print(job.work.name, len(plans), dict(Counter(p.site.cls for p in plans)),
+                  file=sys.stderr, flush=True)
+        if args.plan_only:
+            return
+        for status, text in pool.map(run_one, work):
+            if status == "ok":
+                rows.append(text)
+            else:
+                unreachable += 1
+                print(status, text, file=sys.stderr)
+    (args.out / "points.jsonl").write_text("\n".join(rows) + "\n")
+    (args.out / "meta.json").write_text(json.dumps({"planned": len(work),
+                                                    "unreachable": unreachable}) + "\n")
+    print(f"{len(rows)} points -> {args.out / 'points.jsonl'}")
+
+
+def load(path: Path) -> list[PointResult]:
+    return [PointResult.model_validate(json.loads(line)) for line in path.read_text().splitlines()
+            if line.strip()]
+
+
+if __name__ == "__main__":
+    main()
