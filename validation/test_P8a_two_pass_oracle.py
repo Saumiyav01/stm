@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 import pytest
-from ppe.inject.rsp import PC, SP, Stop
+from ppe.inject.qemu_replay import exit_breakpoint
+from ppe.inject.rsp import PC, SP, Gdb, Stop
 from ppe.oracle.replay import (
     Marker,
     MarkerEvent,
@@ -25,8 +28,10 @@ from ppe.oracle.two_pass import (
     build_omega,
     determinism_reasons,
     invalid_reasons,
+    ring_after_t3,
     ring_state_ok,
     s_read,
+    shift_residuals,
 )
 from ppe.qemu import launch
 from ppe.qemu.memtrace import EventKind, TraceRecord, read_trace
@@ -122,16 +127,22 @@ def test_ring_invariants_at_checkpoints() -> None:
     assert not ring_invariants_ok(ring(0, 17), SPEC, crc_ok)  # count > 16
     assert not ring_invariants_ok(ring(0, 5, bad={2}), SPEC, crc_ok)  # live slot, bad crc
     assert not ring_invariants_ok(ring(0, 5, seqs={3: 9}), SPEC, crc_ok)  # non-consecutive seq
-    ev = [MarkerEvent("t3", 1, 0), MarkerEvent("o1_ckpt", 1, 1, ring=ring(0, 5, bad={2}))]
-    assert not ring_state_ok(ev, ring(0, 5), 0, SPEC, crc_ok)
-    assert ring_state_ok(ev, ring(0, 5), None, SPEC, crc_ok)  # no t3: only the horizon counts
-    assert not ring_state_ok([], ring(0, 5, bad={1}), None, SPEC, crc_ok)
+    bad = ring(0, 5, bad={2})
+    assert not ring_state_ok(bad, ring(0, 5), SPEC, crc_ok)  # bad ring at the checkpoint
+    assert ring_state_ok(None, ring(0, 5), SPEC, crc_ok)  # no t3: only the horizon counts
+    assert not ring_state_ok(None, ring(0, 5, bad={1}), SPEC, crc_ok)
+    # the first checkpoint hit after t3 (by Pass-2 icount, t3 is not a stop)
+    ckpt = Marker("o1_ckpt", 0x200)
+    p2 = [site(900, 0x200), svc(1000, 0x300), site(1100, 0x200), site(1200, 0x200)]
+    evs = [MarkerEvent("o1_ckpt", i + 1, i, ring=ring(0, 5 + i)) for i in range(3)]
+    assert ring_after_t3(evs, [ckpt, T3], p2) == ring(0, 6)  # hit 2 is the first after t3
+    assert ring_after_t3(evs, [ckpt, T3], p2[:1]) is None  # no unwinding
 
 
 # ---- (d) oracle-invalid ---------------------------------------------------------------------
 
 ENTRY, RET, T3 = Marker("o1_read_entry", 0x100), Marker("o1_read_return", 0x104), \
-    Marker("t3", 0x300, via_svc=True)
+    Marker("t3", 0x300, via_svc=True, stop=False)
 MARKERS = [ENTRY, RET, T3]
 
 
@@ -153,7 +164,7 @@ def traces(shift: int = SHIFT_PER_STOP, extra: int = 0
 
 
 def events(markers: list[Marker]) -> list[MarkerEvent]:
-    return [MarkerEvent(m.name, 1, i) for i, m in enumerate(markers)]
+    return [MarkerEvent(m.name, 1, i) for i, m in enumerate(m for m in markers if m.stop)]
 
 
 def test_d_exact_shift_is_valid() -> None:
@@ -312,26 +323,57 @@ def test_markers_from_symbols_and_pass1() -> None:
         spec_markers(SPEC, {"o1_read_entry": 1, "o1_read_return": 5})
     p1 = [svc(10, 0x300), svc(20, 0x310), svc(30, 0x308, 252)]
     t3 = t3_marker(p1)
-    assert t3 == Marker("t3", 0x310, via_svc=True) and marker_hits(p1, t3) == [20]
+    assert t3 == Marker("t3", 0x310, via_svc=True, stop=False) and marker_hits(p1, t3) == [20]
     assert t3_marker([site(1, 0x100)]) is None
 
 
 # ---- real QEMU: the bit-band rule needs the plugin to log the alias ---------------------------
 
-def test_plugin_logs_bitband_alias(tmp_path: Path) -> None:
+def build_bitband_elf(tmp_path: Path) -> Path:
     for tool in ("arm-none-eabi-as", "arm-none-eabi-ld"):
         if shutil.which(tool) is None:
             pytest.skip(f"{tool} not installed")
-    r = subprocess.run(["make", "-C", str(PLUGIN.parent)], capture_output=True, text=True,
-                       check=False)
-    assert r.returncode == 0, r.stderr
-    src = ROOT / "scratch" / "p8a"
+    src = ROOT / "validation" / "fixtures"
     elf = tmp_path / "bitband.elf"
     for argv in (["arm-none-eabi-as", "-mcpu=cortex-m4", "-o", str(tmp_path / "b.o"),
                   str(src / "bitband.S")],
-                 ["arm-none-eabi-ld", "-T", str(src / "link.ld"), "-o", str(elf),
+                 ["arm-none-eabi-ld", "-T", str(src / "bitband.ld"), "-o", str(elf),
                   str(tmp_path / "b.o")]):
         assert subprocess.run(argv, check=False).returncode == 0
+    return elf
+
+
+def test_bitband_alias_is_live(tmp_path: Path) -> None:
+    """FACT-BITBAND: a store of 1 to 0x22000000 sets bit 0 of the word at 0x20000000."""
+    elf = build_bitband_elf(tmp_path)
+    exit_pc = exit_breakpoint(elf)
+    sock = Path(tempfile.mkdtemp(prefix="ppe"))
+    debug = launch.Debug(sock / "gdb", sock / "qmp")
+    with (tmp_path / "qemu.log").open("wb") as log:
+        proc = launch.start(launch.build_cmdline(elf, None, debug), log)
+        try:
+            for _ in range(500):
+                if debug.gdb_sock.exists():
+                    break
+                time.sleep(0.02)
+            gdb = Gdb.connect(debug.gdb_sock, 10.0)
+            gdb.set_breakpoint(exit_pc)
+            assert not gdb.cont(20.0).exited
+            word = int.from_bytes(gdb.read_mem(0x20000000, 4), "little")
+            copy = int.from_bytes(gdb.read_mem(0x20000004, 4), "little")
+            gdb.close()
+        finally:
+            proc.kill()
+            proc.wait()
+            shutil.rmtree(sock)
+    assert (word, copy) == (1, 1)
+
+
+def test_plugin_logs_bitband_alias(tmp_path: Path) -> None:
+    r = subprocess.run(["make", "-C", str(PLUGIN.parent)], capture_output=True, text=True,
+                       check=False)
+    assert r.returncode == 0, r.stderr
+    elf = build_bitband_elf(tmp_path)
     out = tmp_path / "t.trace"
     res = launch.run(elf, 20.0, launch.Plugin(PLUGIN, (f"out={out}",)))
     assert not res.timed_out and res.returncode == 0
@@ -342,3 +384,11 @@ def test_plugin_logs_bitband_alias(tmp_path: Path) -> None:
     assert bitband_access(trace)
     assert [r.kind for r in trace if r.kind is not EventKind.ALIAS] == [EventKind.LOAD,
                                                                         EventKind.STORE]
+
+
+def test_shift_residuals_are_zero_for_an_exact_model_and_show_drift() -> None:
+    p1, p2 = traces()
+    assert shift_residuals(MARKERS, p1, p2) == {"o1_read_entry": [0], "o1_read_return": [0],
+                                                "t3": [0]}
+    p1, p2 = traces(extra=7)
+    assert shift_residuals(MARKERS, p1, p2)["t3"] == [7]

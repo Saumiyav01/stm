@@ -6,16 +6,29 @@ nothing at a stop but reading the watched RAM ranges.
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
+import tempfile
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from ppe.inject.qemu_replay import RawRun, Trigger, inject
-from ppe.inject.rsp import PC, SP, Stop
+from ppe.inject.qemu_replay import RawRun, Trigger, exit_breakpoint, inject
+from ppe.inject.qmp import Qmp
+from ppe.inject.rsp import PC, SP, Gdb, Stop
 from ppe.oracle.ring import ReadSample, u32
 from ppe.oracle.spec import OracleSpec
-from ppe.qemu.memtrace import EventKind, TraceRecord, symbol_addrs
+from ppe.qemu import launch
+from ppe.qemu.memtrace import (
+    EventKind,
+    TraceRecord,
+    plugin_for,
+    read_trace,
+    symbol_addrs,
+    write_sites,
+)
 
 SVC_LAND = 253  # FACT-P01B: TaskUnwindLand; the last one is t3
 THUMB32_PREFIXES = (0b11101, 0b11110, 0b11111)  # ARMv7-M: first halfword bits 15..11 of a 32-bit insn
@@ -40,6 +53,9 @@ class Marker:
     name: str  # "o1_read_entry", "o1_read_return", "t3", a checkpoint symbol
     pc: int  # even address
     via_svc: bool = False  # located as the SVC 253 instruction rather than a SITE event
+    # False = logged by the plugin only. t3 cannot be a stop: after `svc 253` the unwinder does
+    # not return to the next instruction, so the hop breakpoint would never fire.
+    stop: bool = True
 
 
 @dataclass(frozen=True)
@@ -64,16 +80,19 @@ def marker_hits(trace: Sequence[TraceRecord], m: Marker) -> list[int]:
 def t3_marker(pass1: Sequence[TraceRecord]) -> Marker | None:
     """PC of the last SVC 253 in Pass 1 (t3, FACT-P01B); None if no unwinding happened."""
     pcs = [r.pc for r in pass1 if r.kind is EventKind.SVC and r.addr == SVC_LAND]
-    return Marker("t3", pcs[-1], via_svc=True) if pcs else None
+    return Marker("t3", pcs[-1], via_svc=True, stop=False) if pcs else None
 
 
-def spec_markers(spec: OracleSpec, syms: dict[str, int]) -> list[Marker]:
-    """Symbol markers from .symtab (Thumb bit cleared). A missing symbol is a hard error."""
+def spec_markers(spec: OracleSpec, syms: dict[str, int],
+                 log_only: Sequence[str] = ()) -> list[Marker]:
+    """Symbol markers from .symtab (Thumb bit cleared). A missing symbol is a hard error.
+    `log_only` names are logged as SITE events but never stopped at (window brackets)."""
     names = [spec.entry_marker, spec.return_marker, *spec.checkpoint_markers]
-    missing = [n for n in names if n not in syms]
+    missing = [n for n in [*names, *log_only] if n not in syms]
     if missing:
         raise ValueError(f"marker symbols not in ELF: {missing}")
-    return [Marker(n, syms[n] & ~1) for n in names]
+    return [*(Marker(n, syms[n] & ~1) for n in names),
+            *(Marker(n, syms[n] & ~1, stop=False) for n in log_only)]
 
 
 def insn_size(first_halfword: int) -> int:
@@ -102,7 +121,7 @@ class Pass2Observer:
         return None, None
 
     def drive(self, gdb: MarkerGdb, exit_pc: int, horizon_s: float) -> Stop:
-        by_pc = {m.pc: m for m in self.markers}
+        by_pc = {m.pc: m for m in self.markers if m.stop}
         for pc in by_pc:
             gdb.set_breakpoint(pc)
         while True:
@@ -134,6 +153,76 @@ class Pass2Observer:
 
 
 @dataclass(frozen=True)
+class MarkerPass:
+    """One QEMU run without an injection: the Pass-1 (no stops) or Pass-2 (stops) of a
+    calibration cell, or a golden run."""
+
+    trace: list[TraceRecord]
+    events: list[MarkerEvent]
+    horizon_ring: bytes | None
+    timed_out: bool
+    returncode: int | None
+    wall_s: float
+
+
+def _wait_for_sockets(paths: list[Path], proc: subprocess.Popen[bytes], timeout_s: float) -> None:
+    deadline = time.monotonic() + timeout_s
+    while not all(p.exists() for p in paths):
+        if proc.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError("QEMU did not open its debug sockets")
+        time.sleep(0.02)
+
+
+def run_marker_pass(elf: Path, so: Path, extra_sites: Sequence[int], observer: Pass2Observer,
+                    workdir: Path, horizon_s: float) -> MarkerPass:
+    """Run `elf` to its exit breakpoint (FACT-EXIT) with `observer` handling marker stops (none
+    when it has no stop markers), reading the horizon ring there. No injection."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    sites, out = workdir / "run.sites", workdir / "run.trace"
+    write_sites(sites, list(extra_sites))
+    plugin = plugin_for(so, elf, out, sites)
+    sockdir = Path(tempfile.mkdtemp(prefix="ppe"))
+    debug = launch.Debug(sockdir / "gdb", sockdir / "qmp")
+    cmd = launch.build_cmdline(elf, plugin, debug)
+    exit_pc = exit_breakpoint(elf)
+    start = time.monotonic()
+    timed_out = False
+    with (workdir / "qemu.log").open("wb") as log:
+        proc = launch.start(cmd, log)
+        gdb: Gdb | None = None
+        qmp: Qmp | None = None
+        try:
+            _wait_for_sockets([debug.gdb_sock, debug.qmp_sock], proc, 10.0)
+            gdb = Gdb.connect(debug.gdb_sock, 10.0)
+            qmp = Qmp.connect(debug.qmp_sock, 10.0)
+            gdb.set_breakpoint(exit_pc)
+            try:
+                stop = observer.drive(gdb, exit_pc, horizon_s)
+            except TimeoutError:
+                timed_out = True
+                gdb.interrupt(10.0)
+                observer.at_horizon(gdb)
+                qmp.execute("quit")
+            else:
+                if stop.exited or gdb.read_reg(PC) != exit_pc:
+                    raise RuntimeError(f"run ended without stopping at {exit_pc:#x}: {stop}")
+                observer.at_horizon(gdb)
+                gdb.clear_breakpoint(exit_pc)
+                gdb.cont(horizon_s)
+            proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            for c in (gdb, qmp):
+                if c is not None:
+                    c.close()
+            shutil.rmtree(sockdir)
+    return MarkerPass(read_trace(out), observer.events, observer.horizon_ring, timed_out,
+                      None if timed_out else proc.returncode, time.monotonic() - start)
+
+
+@dataclass(frozen=True)
 class TwoPassRun:
     pass1: RawRun
     pass2: RawRun
@@ -160,6 +249,18 @@ def run_two_pass(elf: Path, so: Path, trigger: Trigger, k: int, workdir: Path,
     return TwoPassRun(pass1, pass2, markers, obs.events, obs.horizon_ring)
 
 
-__all__ = ["Marker", "MarkerEvent", "MarkerGdb", "MarkerHopFailed", "Pass2Observer", "TwoPassRun",
-           "insn_size", "marker_hits", "run_two_pass", "spec_markers",
-           "t3_marker"]
+__all__ = [
+    "Marker",
+    "MarkerEvent",
+    "MarkerGdb",
+    "MarkerHopFailed",
+    "MarkerPass",
+    "Pass2Observer",
+    "TwoPassRun",
+    "insn_size",
+    "marker_hits",
+    "run_marker_pass",
+    "run_two_pass",
+    "spec_markers",
+    "t3_marker",
+]
