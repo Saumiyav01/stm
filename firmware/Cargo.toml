@@ -20,6 +20,8 @@ deep = []
 calib = []
 # V2' equivalence firmware (src/equiv.rs, a separate binary; the f10 baseline ELFs are unaffected)
 equiv = []
+# f10m (src/f10m.rs, a separate binary; proposal 4): O1 ring workload for E1
+f10m = []
 
 [[bin]]
 name = "calib"
@@ -30,6 +32,11 @@ required-features = ["calib"]
 name = "equiv"
 path = "src/equiv.rs"
 required-features = ["equiv"]
+
+[[bin]]
+name = "f10m"
+path = "src/f10m.rs"
+required-features = ["f10m"]
 
 [dependencies]
 hopter = { path = "../third_party/hopter", default-features = false, features = ["unwind"] }
