@@ -359,15 +359,15 @@ The oracle is treated as a contribution in its own right, with its own spec and 
 
 **Open risk, stated plainly** [A]. Each stop shifts the SysTick phase by about 188 instructions (FACT-RSP [E], an approximate measurement). Pass 2 adds one stop per marker that Pass 1 did not have, so after the first marker every later event in Pass 2 sits at a shifted icount. Icount arithmetic from Pass 1 is therefore **not used to find markers**: the shift is measured as approximate, and nothing shows it is exactly constant per stop. The design is:
 
-1. **PC breakpoints locate markers.** Given a fixed stop schedule the run is deterministic, so the k-th hit of a marker PC is the same dynamic event on every repetition of that schedule. Pass 1 icounts serve only as a **sanity bound**: a marker hit more than a stated tolerance of $188 \times (\text{stops so far}) + \epsilon$ away from its Pass-1 icount is flagged. $\epsilon$ is set from the measured spread of the per-stop shift in V3′, and the shift model is reported, not assumed.
+1. **PC breakpoints locate markers.** Given a fixed stop schedule the run is deterministic, so the k-th hit of a marker PC is the same dynamic event on every repetition of that schedule. Pass 1 icounts are **not** used as a bound. A first version bounded each hit by $188 \times (\text{stops so far}) + \epsilon$; V3′ showed that no such bound exists, because every stop also advances the kernel tick by one (FACT-TICKSTOP), so the Pass-2 shift is not a function of the stop count (ADR-004, Amendment 1). Validity is decided by the integrity rule below, and the shift is only measured and reported.
 2. **Identical stop schedule.** Every run in a comparison, including its stop-matched control, uses the same marker-stop schedule, so verdicts are judged against runs perturbed in the same way.
 3. **Determinism-under-stops check (V3′).** For each calibration case, run once without marker stops and once with them. The two must agree on every predicate that does not depend on a marker value: $S_{state}$, $S_{iso}$, $L_{others}$, $L_{repl}$, $R$ and $T$. **This check does not cover $S_{read}$**, which needs marker-time values and so cannot be produced by a no-marker run. The validity of the read verdict rests entirely on the V3′ calibration cases (torn-word windows, state-only control, double reader).
 
-**Is the shift constant or data-dependent?** Not known. FACT-RSP records about 188 instructions per stop from the pilot, with no evidence that it is independent of what the task was doing at the stop. V3′ measures it per marker kind (entry, return, checkpoint) and per task state, and reports its spread. If the spread is zero for every kind, the icount bound is exact; if not, the bound uses the measured maximum and the check stays per case.
+**Is the shift constant or data-dependent?** Neither a constant nor a function of the stop count [E, FACT-TICKSTOP]. FACT-RSP records about 188 instructions per stop, which is the footprint of the SysTick handler that runs on resume; each stop also advances the kernel tick by 1, so tick-based sleeps expire early in Pass 2 and the shift grows by thousands of instructions per consumer period. V3′ measures the residual $(\text{icount}_2 - \text{icount}_1) - 188 \times \text{stops}$ per marker kind and reports its spread; it is information, not a validity rule. Calibration windows are counted in consumer progress, not ticks, for the same reason.
 
-**Expected data loss, preregistered.** Cases that fail the determinism check become `oracle-invalid` and are lost. The preregistration states the acceptable rate before E1: at most 5% of points per cell. The V3′ report gives the observed rate on the calibration grid, and the E1 dry run gives it on real points. If the dry run exceeds 5%, E1 does not start until the marker schedule is changed. Invalid runs are always counted and reported; they are never silently dropped.
+**Expected data loss, preregistered.** Cases that become `oracle-invalid` under the integrity rule are lost. The preregistration states the acceptable rate before E1: at most 5% of points per cell. The V3′ report gives the observed rate on the calibration grid, and the E1 dry run gives it on real points. If the dry run exceeds 5%, E1 does not start until the marker schedule is changed. Invalid runs are always counted and reported; they are never silently dropped.
 
-**Integrity rule.** A run is **`oracle-invalid`**, never a recovery failure, when a marker PC is not hit the expected number of times, when a hit falls outside the sanity bound, or when the determinism check fails for a marker-independent predicate.
+**Integrity rule** (amended by ADR-004 Amendment 1). A run is **`oracle-invalid`**, never a recovery failure, when: (a) a marker PC is not hit the expected number of times (`marker-count`); (b) the markers are hit in a different order in Pass 2 than in Pass 1 (`marker-order`); (c) a second Pass 2 with identical inputs gives a different marker trace (`non-repeatable`); (d) the determinism check fails for a marker-independent predicate, $S_{state}$, $S_{iso}$, $L_{others}$, $L_{repl}$, $R$ or $T$ (`determinism`); or (e) an access falls in the SRAM bit-band alias (`bitband-access`, FACT-BITBAND). There is no icount rejection rule.
 
 **Optimisation, not a gate.** The value-trace route remains available as a speed-up. If used, ADR-004b freezes only after: (1) pin the exact QEMU release and commit (done, v9.2.0); (2) grep the pinned `qemu-plugin.h` for `qemu_plugin_mem_get_value` and record its sha256 (done, FACT-QEMU92H); (3) compile a minimal plugin against it (done, `plugins/valprobe`); (4) obtain values for 1-, 2-, 4- and 8-byte accesses; (5) match logged values against known constants from the calibration firmware. Steps 4 and 5 need a 9.2.0 binary, and the pilot's determinism, SysTick-shift and instruction-count facts must be re-measured on 9.2.0 before any result from it is compared with the 6.2.0 pilot. If any step fails, the backport branch is started that week; E1 does not wait for it. If used, the extra calibration cases CAL-STREX (a failed `strex` logs no store) and CAL-ORDER (observed callback order of `ldm`, `stm`, `push`, `pop`, `ldrd`, `strd`) become mandatory. GDB watchpoints stay rejected (FACT-RSP).
 
@@ -389,9 +389,10 @@ The read is **exposed** if it was *accepted* (returned to application code) and 
 
 - **Order:** the plugin's global event sequence number `seq` is primary; instruction count is secondary, for timing.
 - **Task attribution:**
-  - events whose pc lies in the PendSV, SVCall or SysTick handler ranges (from `.symtab`) are attributed to the **kernel**;
+  - events in the **dynamic extent of an exception** (from the exception's entry, the first instruction of the PendSV, SVCall or SysTick handler, to its return, `bx lr` or `pop {.., pc}` of that handler, including any exception nested inside) are attributed to the **kernel**;
   - every other event belongs to the task named by the most recent store to `CUR_TASK_CTXT_PTR` (value − 16 = `Task`, FACT-OFF).
-- **Calibration case CAL-SWITCH** checks that this store marks the boundary: between the store and PendSV exception return there are no non-kernel events, and the first non-kernel event after it has a pc inside the new task's code.
+- **Why not symbol ranges.** The store to `CUR_TASK_CTXT_PTR` is executed by `update_cur_task`, called from `pendsv_handler`, called from `PendSV`; neither callee lies in the three handler symbols, so a pc-range rule leaves 51 non-kernel events between each store and the return (FACT-CTXSTORE). The extent rule needs no symbol list.
+- **Calibration case CAL-SWITCH** checks that this store marks the boundary: every steady-state store lies inside exactly one balanced PendSV entry-to-return extent. Under the extent rule "no non-kernel events between the store and the return" holds by definition, so it is not the test. The first event after the return is reported by function. The trace holds no stored values, so that the new task's code runs first is **not** verified. V3′ logs PendSV extents only; SVCall and SysTick extents are not checked.
 
 ### 5.5 Calibration protocol (gate V3′)
 
@@ -411,8 +412,10 @@ Firmware feature `calib` adds a calibration task. It stores a torn single word i
 - Zero flags outside windows.
 - Zero flags over 1,000 golden runs per configuration.
 - **State-only control:** zero read violations (the state violation may be logged).
-- **Double reader:** exactly 1 violation and 1 valid read.
-- CAL-SWITCH and determinism-under-stops pass as above.
+- **Double reader, `tail` cells:** exactly 1 violation and 1 valid read. A torn `tail` is the only field whose torn read the reader can accept: the reader's crc covers `seq` and payload.
+- **Double reader, slot cells (`seq`, payload, `crc`):** the reader's crc rejects the torn word, so there are 0 accepted reads in the window and 0 exposures ($S_{read}$ holds), the read after the repair is valid, and $S_{state}$ sees the corruption at a checkpoint inside the window.
+- **Invalid rate:** at most 5% of calibration cells `oracle-invalid` under the integrity rule of Section 5.1.
+- CAL-SWITCH (extent rule, Section 5.4) and determinism-under-stops pass as above.
 
 **Why the calibration is representative of real torn reads.** A reviewer can ask whether synthetic torn words say anything about torn reads at `o1_read_return`. Three arguments, in decreasing strength:
 
@@ -728,7 +731,7 @@ Each item is designed in an earlier revision (`docs/archive/`) and is deliberate
 
 | Ref | Review point | Change |
 |---|---|---|
-| R8.1 | Pass-2 marker location under icount drift | Markers found by PC breakpoint; Pass-1 icount only a sanity bound with a drift model; `oracle-invalid` rule rewritten (5.1) |
+| R8.1 | Pass-2 marker location under icount drift | Markers found by PC breakpoint; Pass-1 icount only a sanity bound with a drift model (superseded: the icount bound is removed, ADR-004 Amendment 1); `oracle-invalid` rule rewritten (5.1) |
 | R8.2 | Determinism check validates the wrong thing | Check limited to marker-independent predicates; read verdict rests on V3′ (5.1) |
 | R8.3 | Lemma 1 unique path | Caveat 4: multi-predecessor source blocks (3.4) |
 | R8.4 | Hopter evaluation unread | Section 6 and §4.2.2 read; Section 1.4 rewritten with findings; residual debt is checking against the PDF |
