@@ -7,6 +7,7 @@
 //! Marker symbols (`nop; bx lr` leaves, as in calib.rs; the oracle logs or stops at their PCs):
 //!   o1_read_entry / o1_read_return / o1_ckpt   reader entry, reader return, once per C period
 //!   s_entry                                    start of S's body (the S' entry of 4.2)
+//!   s_ckpt                                     once per S period (S's progress, for L_others)
 #![no_std]
 #![no_main]
 
@@ -107,6 +108,13 @@ core::arch::global_asm!(
     "nop",
     "bx lr",
     ".size o1_ckpt, . - o1_ckpt",
+    ".global s_ckpt",
+    ".thumb_func",
+    ".type s_ckpt, %function",
+    "s_ckpt:",
+    "nop",
+    "bx lr",
+    ".size s_ckpt, . - s_ckpt",
     ".global s_entry",
     ".thumb_func",
     ".type s_entry, %function",
@@ -121,6 +129,7 @@ extern "C" {
     fn o1_read_return(copyout: *const Rec);
     fn o1_ckpt();
     fn s_entry();
+    fn s_ckpt();
 }
 
 /// Reader, under the lock: read slot `head & 15` into a local copy-out buffer, check the crc,
@@ -150,6 +159,7 @@ fn read_o1() -> Option<Rec> {
 // Progress lives in statics: a restarted S continues where the failed one stopped, and the host
 // never reads these as evidence (the oracle uses RAM snapshots and the trace only).
 static S_NEXT: AtomicU32 = AtomicU32::new(PREFILL + 1); // next sequence number to produce
+static S_ITER: AtomicU32 = AtomicU32::new(0); // completed S periods
 static S_DONE: AtomicU32 = AtomicU32::new(0);
 static C_DONE: AtomicU32 = AtomicU32::new(0);
 
@@ -198,7 +208,9 @@ mod deep {
 
 fn s_body() {
     unsafe { s_entry() };
-    while S_NEXT.load(Ordering::SeqCst) <= PREFILL + PERIODS {
+    // exactly PERIODS iterations whatever the ring does, so the marker counts do not depend on
+    // when a debugger stop advanced the tick (proposal 5.1, integrity rule a)
+    while S_ITER.load(Ordering::SeqCst) < PERIODS {
         let seq = S_NEXT.load(Ordering::SeqCst);
         {
             let mut g = O1.lock(); // FACT-MTX
@@ -206,6 +218,8 @@ fn s_body() {
                 S_NEXT.store(seq + 1, Ordering::SeqCst);
             }
         }
+        unsafe { s_ckpt() };
+        S_ITER.fetch_add(1, Ordering::SeqCst);
         let _ = sleep_ms(PERIOD_MS); // FACT-MAIN
     }
     S_DONE.store(1, Ordering::SeqCst);
