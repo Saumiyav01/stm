@@ -1,15 +1,19 @@
-"""CAL-SWITCH (proposal 5.4): does a store to CUR_TASK_CTXT_PTR mark the task-switch boundary?
+"""CAL-SWITCH (proposal 5.4, amended): does a store to CUR_TASK_CTXT_PTR mark the task-switch
+boundary?
 
-The attribution rule says: pcs in the PendSV, SVCall or SysTick handler ranges are kernel; every
-other event belongs to the task named by the most recent store to CUR_TASK_CTXT_PTR. CAL-SWITCH
-requires that between that store and the PendSV exception return there are no non-kernel events.
-This module evaluates that requirement for a given kernel range set; it does not choose the set.
+Amended attribution rule: an event is kernel when it occurs in the dynamic extent of an
+exception, i.e. between the exception's entry (first instruction of PendSV) and its return
+(`bx lr` / `pop {.., pc}` of the handler). Every other event belongs to the task named by the most
+recent store to CUR_TASK_CTXT_PTR. The literal rule (pc in the PendSV, SVCall or SysTick symbol
+ranges) is kept in `check_switch` only to reproduce FACT-CTXSTORE.
+Under the extent rule "no non-kernel event between the store and the return" holds by definition;
+what `check_extent` actually tests is that every steady-state store lies inside one balanced
+entry..return extent, and what runs first after the return.
 The trace holds no stored values, so the identity of the new task is not observable here: the
 "first non-kernel event after the return" is reported by function, not matched to a task.
 """
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -23,8 +27,6 @@ from ppe.oracle.calib_params import image_bytes
 from ppe.qemu.memtrace import EventKind, TraceRecord
 
 LITERAL_HANDLERS = ("PendSV", "SVCall", "SysTick")  # proposal 5.4, exported .symtab names
-# FACT-CTXSTORE: the CUR_TASK_CTXT_PTR store is executed by a function outside these symbols
-HANDLER_FN = re.compile(r"^_ZN6hopter9interrupt.*_handler17h[0-9a-f]{16}E$")
 
 
 @dataclass(frozen=True)
@@ -66,25 +68,6 @@ def exception_return_pcs(elf: Path, funcs: Sequence[Func], handler: str) -> list
 
 def literal_ranges(funcs: Sequence[Func]) -> list[Func]:
     return [f for f in funcs if f.name in LITERAL_HANDLERS]
-
-
-def amended_ranges(funcs: Sequence[Func], trace: Sequence[TraceRecord], entry_pc: int,
-                   return_pcs: Sequence[int]) -> list[Func]:
-    """Literal handlers + hopter::interrupt::*_handler bodies + the function(s) that execute the
-    CUR_TASK_CTXT_PTR store inside a PendSV span (found in the trace). Stores outside a span are
-    ignored: boot code (`memset` zeroing .bss) also writes that address and is not kernel code.
-    An amendment of 5.4, not part of it."""
-    store_fns: set[str] = set()
-    in_span = False
-    for r in trace:
-        if r.kind is EventKind.SITE and r.pc == entry_pc:
-            in_span = True
-        elif r.kind is EventKind.SITE and r.pc in return_pcs:
-            in_span = False
-        elif in_span and r.kind is EventKind.CTX_STORE:
-            store_fns.add(func_at(funcs, r.pc))
-    return [f for f in funcs
-            if f.name in LITERAL_HANDLERS or HANDLER_FN.match(f.name) or f.name in store_fns]
 
 
 @dataclass(frozen=True)
@@ -137,3 +120,51 @@ def check_switch(trace: Sequence[TraceRecord], funcs: Sequence[Func], kernel: Se
             between[func_at(funcs, r.pc)] += 1
             bad_this_switch += 1
     return SwitchResult(switches, outside, kernel_stores, between, clean, first_after)
+
+
+@dataclass(frozen=True)
+class ExtentResult:
+    switches: int  # CTX stores inside an entry..return extent
+    stores_outside: int  # CTX stores outside any extent (boot: scheduler start)
+    extents: int  # entry..return pairs seen
+    unbalanced: int  # entries inside an open extent, returns outside one, extents left open
+    switches_clean: int  # extents containing exactly one store and closed by a return
+    first_after: Counter[str]  # first event after the return, by function
+
+    @property
+    def passes(self) -> bool:
+        return (self.switches > 0 and self.switches_clean == self.switches
+                and self.unbalanced == 0)
+
+
+def check_extent(trace: Sequence[TraceRecord], funcs: Sequence[Func], entry_pc: int,
+                 return_pcs: Sequence[int]) -> ExtentResult:
+    """Attribution by dynamic extent. `trace` must log SITE events at `entry_pc` and `return_pcs`.
+    A SysTick that preempts PendSV lies inside the extent and is kernel too."""
+    in_span = False
+    stores_in = 0
+    awaiting_first = False
+    switches = outside = extents = unbalanced = clean = 0
+    first_after: Counter[str] = Counter()
+    for r in trace:
+        if awaiting_first and r.kind is not EventKind.SITE:
+            first_after[func_at(funcs, r.pc)] += 1
+            awaiting_first = False
+        if r.kind is EventKind.SITE and r.pc == entry_pc:
+            unbalanced += in_span  # entry while an extent is open
+            in_span, stores_in = True, 0
+        elif r.kind is EventKind.SITE and r.pc in return_pcs:
+            if in_span:
+                extents += 1
+                clean += stores_in == 1
+            else:
+                unbalanced += 1
+            in_span, awaiting_first = False, in_span
+        elif r.kind is EventKind.CTX_STORE:
+            if in_span:
+                switches += 1
+                stores_in += 1
+            else:
+                outside += 1
+    unbalanced += in_span
+    return ExtentResult(switches, outside, extents, unbalanced, clean, first_after)

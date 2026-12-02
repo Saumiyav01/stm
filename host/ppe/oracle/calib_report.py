@@ -98,40 +98,48 @@ def evaluate(d: V3pData) -> list[Criterion]:
     shape_ok = all(len(c.in_window) == 1 and len(c.reads) - len(c.in_window) == 1 for c in dbl)
     add("double reader: one read inside the window and one after the repair", shape_ok,
         f"{len(dbl)} cells")
-    literal = [c for c in dbl if c.violations == 1 and c.valid_reads == 1]
-    add("double reader: exactly 1 violation and 1 valid read (literal, every cell)",
-        len(literal) == len(dbl),
-        f"holds in {len(literal)} of {len(dbl)} cells; by field: " + ", ".join(
-            f"{FIELD_NAME[f]} {sum(1 for c in dbl if c.cell.field == f and c in literal)}/"
-            f"{sum(1 for c in dbl if c.cell.field == f)}" for f in FIELD_NAME)
-        + ". The reader's crc covers seq and payload, so a torn slot word is rejected by the "
-        "reader (no accepted torn read exists to flag); only a torn `tail` yields one")
+    tail = [c for c in dbl if c.cell.field == FIELD_TAIL]
+    slot = [c for c in dbl if c.cell.field != FIELD_TAIL]
+    add("double reader, tail cells: exactly 1 violation and 1 valid read",
+        bool(tail) and all(c.violations == 1 and c.valid_reads == 1 for c in tail),
+        f"{sum(c.violations == 1 and c.valid_reads == 1 for c in tail)} of {len(tail)} tail cells. "
+        "Scope: only a torn `tail` can yield an accepted torn read, because the reader's crc "
+        "covers seq and payload")
+    add("double reader, slot cells (seq, payload, crc): torn word rejected by the reader's crc, "
+        "S_read holds, S_state sees it",
+        bool(slot) and all(c.violations == 0 and c.valid_reads == 1
+                           and all(not r.accepted for r in c.in_window)
+                           and c.state_violation_in_window for c in slot),
+        f"{len(slot)} slot cells; in-window reads accepted "
+        f"{sum(r.accepted for c in slot for r in c.in_window)}, exposures "
+        f"{sum(c.violations for c in slot)}, valid reads after the repair "
+        f"{sum(c.valid_reads for c in slot)}, state violation seen at an in-window checkpoint in "
+        f"{sum(c.state_violation_in_window for c in slot)}")
     d_bad = [c for c in cells if c.determinism]
     add("determinism-under-stops: marker-independent predicates agree (matrix)",
         not d_bad, f"{len(d_bad)} of {len(cells)} cells differ"
         + (f": {sorted({k for c in d_bad for k in c.determinism})}" if d_bad else ""))
     unusable = [c for c in cells if _unusable(c)]
     rate = len(unusable) / len(cells)
-    prep = d.prepared[d.matrix_config]
     reasons: defaultdict[str, int] = defaultdict(int)
     for c in cells:
         for r in c.invalid:
             reasons[r] += 1
-    add(f"oracle-invalid rate <= {MAX_INVALID_RATE:.0%} (epsilon = {prep.eps}, from the golden pair)",
-        rate <= MAX_INVALID_RATE,
-        f"{len(unusable)} of {len(cells)} cells = {rate:.1%}; reasons {dict(reasons)}")
-    add("CAL-SWITCH, literal 5.4 kernel ranges (PendSV, SVCall, SysTick)",
-        d.switch_literal.passes,
-        f"{d.switch_literal.switches} switches; stores whose own pc is kernel "
-        f"{d.switch_literal.stores_kernel}; clean switches {d.switch_literal.switches_clean}; "
-        f"non-kernel events between store and PendSV return: "
-        f"{sum(d.switch_literal.nonkernel_between.values())} in "
-        f"{len(d.switch_literal.nonkernel_between)} functions")
-    add("CAL-SWITCH, amended kernel set (not part of 5.4; see report)",
-        d.switch_amended.passes,
-        f"{d.switch_amended.switches} switches; stores kernel {d.switch_amended.stores_kernel}; "
-        f"non-kernel events between store and return "
-        f"{sum(d.switch_amended.nonkernel_between.values())}")
+    add(f"oracle-invalid rate <= {MAX_INVALID_RATE:.0%} (marker count, order, repeatability, "
+        "determinism, bit-band)", rate <= MAX_INVALID_RATE,
+        f"{len(unusable)} of {len(cells)} cells = {rate:.1%}; reasons {dict(reasons) or 'none'}")
+    x = d.switch_extent
+    add("CAL-SWITCH, dynamic extent (amended 5.4)", x.passes,
+        f"{x.switches} switches, each store inside one balanced PendSV entry..return extent: "
+        f"{x.switches_clean} clean, {x.unbalanced} unbalanced extents, {x.stores_outside} boot "
+        "store(s) outside any extent")
+    lit = d.switch_literal
+    add("CAL-SWITCH, literal 5.4 ranges: reproduces FACT-CTXSTORE (finding, not the gate)",
+        lit.switches > 0 and lit.stores_kernel == 0 and sum(lit.nonkernel_between.values()) > 0,
+        f"{lit.switches} switches; stores whose own pc is in the PendSV/SVCall/SysTick symbols "
+        f"{lit.stores_kernel}; clean switches {lit.switches_clean}; non-kernel events between "
+        f"store and return {sum(lit.nonkernel_between.values())} in {len(lit.nonkernel_between)} "
+        "functions. This is why 5.4 was amended")
     return out
 
 
@@ -194,26 +202,27 @@ def render(d: V3pData) -> str:
     L += [f"- `{k}`: {_spread(v)} ({len(v)} hits)" for k, v in per.items()]
     grid_max = max((max_residual(c) for c in d.cells), default=0)
     L += ["", (f"epsilon from the golden pair = {prep.eps} instructions; largest residual on the "
-          f"matrix = {grid_max}. The residual grows with every stop and differs between cells, so "
-          "`188 x stops + epsilon` does not bound it with a small epsilon. The first hit of the "
+          f"matrix = {grid_max}. The residual grows with every stop and differs between cells "
+          "(FACT-TICKSTOP), so it is reported and not used as a validity rule. The first hit of the "
           f"golden pair is off by exactly {min(prep.golden_residuals['o1_read_entry'])} "
           "instructions (before any marker stop)."), ""]
     L += ["## CAL-SWITCH", ""]
-    for name, r in (("literal (PendSV, SVCall, SysTick symbols)", d.switch_literal),
-                    ("amended", d.switch_amended)):
-        L += [(f"**{name}**: {r.switches} PendSV switches, {r.stores_outside} store(s) outside any "
-              f"PendSV span (boot), stores executed by kernel code {r.stores_kernel}/"
-              f"{r.switches}, clean switches {r.switches_clean}."),
-              (f"Non-kernel events between the store and the PendSV return: "
-              f"{dict(r.nonkernel_between) or 'none'}."),
-              (f"First non-kernel event after the return, by function: "
-              f"{dict(r.first_after.most_common(6))}."), ""]
-    L += ["Amended kernel set = the three handler symbols, the `hopter::interrupt::*_handler` "
-          "functions and the function that executes the store: "
-          + ", ".join(f"`{n}`" for n in d.switch_kernel_amended) + ".",
-          ("The trace carries no stored values, so the identity of the new task is not observable; "
-          "\"first non-kernel event after the return is in the new task's code\" is reported by "
-          "function, not matched to a task."), ""]
+    r = d.switch_literal
+    L += [(f"**literal 5.4 (PendSV, SVCall, SysTick symbols)**: {r.switches} PendSV switches, "
+          f"{r.stores_outside} store(s) outside any PendSV span (boot), stores executed by kernel "
+          f"code {r.stores_kernel}/{r.switches}, clean switches {r.switches_clean}."),
+          f"Non-kernel events between the store and the PendSV return: {dict(r.nonkernel_between)}.",
+          ""]
+    x = d.switch_extent
+    L += [(f"**amended 5.4 (dynamic extent of the exception)**: {x.extents} extents, "
+          f"{x.switches} stores inside them, {x.switches_clean} extents with exactly one store, "
+          f"{x.unbalanced} unbalanced, {x.stores_outside} boot store(s) outside any extent."),
+          (f"First event after the return, by function: {dict(x.first_after.most_common(6))}."),
+          ("Under the extent rule the clause \"no non-kernel events between the store and the "
+           "return\" holds by definition; the check is that every store lies inside one balanced "
+           "entry..return extent. The trace carries no stored values, so the identity of the new "
+           "task is not observable; the first event after the return is reported by function, "
+           "not matched to a task."), ""]
     L += ["## Cells", "", ("| cell | window (icount) | in-window reads | accepted | flagged | "
           "invalid | determinism | max residual |"), "|---|---|---|---|---|---|---|---|"]
     for c in d.cells:

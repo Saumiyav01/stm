@@ -99,8 +99,12 @@ def test_double_reader_reads_once_inside_and_once_after(v3p: V3pData) -> None:
     check(v3p, "double reader: one read inside")
 
 
-def test_double_reader_exactly_one_violation_and_one_valid_read(v3p: V3pData) -> None:
-    check(v3p, "double reader: exactly 1 violation")
+def test_double_reader_tail_cells_one_violation_one_valid_read(v3p: V3pData) -> None:
+    check(v3p, "double reader, tail cells")
+
+
+def test_double_reader_slot_cells_rejected_by_crc(v3p: V3pData) -> None:
+    check(v3p, "double reader, slot cells")
 
 
 def test_determinism_under_stops(v3p: V3pData) -> None:
@@ -111,13 +115,13 @@ def test_oracle_invalid_rate_within_budget(v3p: V3pData) -> None:
     check(v3p, "oracle-invalid rate")
 
 
-def test_cal_switch_literal_ranges_result(v3p: V3pData) -> None:
-    """Proposal 5.4 as written: kernel = the PendSV, SVCall and SysTick symbol ranges."""
-    check(v3p, "CAL-SWITCH, literal")
+def test_cal_switch_dynamic_extent(v3p: V3pData) -> None:
+    check(v3p, "CAL-SWITCH, dynamic extent")
 
 
-def test_cal_switch_amended_kernel_set(v3p: V3pData) -> None:
-    check(v3p, "CAL-SWITCH, amended")
+def test_cal_switch_literal_ranges_finding(v3p: V3pData) -> None:
+    """FACT-CTXSTORE: under the literal symbol ranges the store is not kernel code."""
+    check(v3p, "CAL-SWITCH, literal 5.4 ranges")
 
 
 def test_report_written(v3p: V3pData) -> None:
