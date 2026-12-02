@@ -89,3 +89,46 @@ this ADR depends on it.
 - At least 2x the QEMU runs of a one-pass design.
 - `oracle/` still never reads heartbeat counters or target logs: inputs are RAM reads, the
   memtrace log, the UART/GPIO stream and icount.
+
+## Amendment 1 (V3', measured on the `calib` firmware)
+
+Status: findings recorded, **no decision taken**. The decisions below are the user's.
+
+**1. A debugger stop advances the kernel tick (FACT-TICKSTOP).** Every stop followed by a resume
+adds one tick (1 ms of kernel time) to Hopter's `TICKS`; the ~188 instructions of FACT-RSP (5)
+are the spurious SysTick handler run, not the size of the perturbation. Consequences: sleeps
+expire early in Pass 2 (a 5-tick window collapsed to about 1 tick), and Pass 2 differs from
+Pass 1 in behaviour, not only in icount. The "identical stop schedule" rule is therefore what
+makes Pass 2 comparable, and verdicts are only valid for the Pass-2 execution. Calibration
+windows are counted in consumer progress, not ticks, for this reason.
+
+**2. The sanity bound `188 x stops + epsilon` is not predictive.** On the golden pair the
+residual (Pass-2 icount minus Pass-1 icount minus 188 x stops before the hit) is exactly 188 at
+the first hit (before any marker stop), then jumps by about 36k at the second read and grows by
+about 10k per consumer period, reaching about 70k at the fifth; across the matrix it reaches
+about 104k and differs between cells. With epsilon fixed from the golden pair (70,288), 72 of 96
+matrix cells leave the bound (`pilot/V3p_calibration.md`). Fitting epsilon to the matrix would
+give a 0% invalid rate by construction, with slack equal to about 550 stops of 188 instructions. **Decision needed:** replace the
+icount sanity bound by checks that do discriminate (marker hit counts and order, and Pass-2
+repeatability: the golden Pass-2 trace is byte-identical over repeated runs), or accept a large
+epsilon and say so.
+
+**3. Which read paths can be flagged.** The reader's crc covers seq and payload, so a torn slot
+word (seq, payload, crc) makes the reader reject the read: nothing is accepted, so nothing can be
+exposed. Only a torn `tail` produces an accepted read that breaks an invariant. The V3'
+criterion "double reader: exactly 1 violation and 1 valid read" therefore holds for `tail` cells
+only. The oracle agrees with an independent reference model on every read of every cell.
+**Decision needed:** either define the Rec crc so that some slot tears are accepted (for example
+crc over payload only, which makes a torn `seq` accepted and exposed), or restrict the criterion
+to the cells where an accepted torn read can exist.
+
+**4. CAL-SWITCH under the literal 5.4 ranges fails (FACT-CTXSTORE).** The store to
+`CUR_TASK_CTXT_PTR` is executed by `update_cur_task`, called from `pendsv_handler`, called from
+`PendSV`; neither is in the three handler symbols. Between the store and the PendSV exception
+return there are 51 non-kernel events per switch (867 over 17 switches). Adding the `hopter::interrupt::*_handler`
+functions and the function that executes the store gives zero. **Decision needed:** amend 5.4 to
+define kernel code that way (or as the dynamic extent of the exception).
+
+**5. The proposal lists S_state among the predicates that do not depend on a marker value, but
+its definition includes a ring read at the first checkpoint after t3.** The determinism check
+compares the horizon part only.

@@ -1,0 +1,39 @@
+
+firmware/target/thumbv7em-none-eabihf/release/calib:     file format elf32-littlearm
+
+
+Disassembly of section .text:
+
+08004e1c <PendSV>:
+ 8004e1c:	f04f 5c00 	mov.w	ip, #536870912	; 0x20000000
+ 8004e20:	e89c 0007 	ldmia.w	ip, {r0, r1, r2}
+ 8004e24:	f3ef 8309 	mrs	r3, PSP
+ 8004e28:	f241 4c00 	movw	ip, #5120	; 0x1400
+ 8004e2c:	f2c2 0c00 	movt	ip, #8192	; 0x2000
+ 8004e30:	f8dc c000 	ldr.w	ip, [ip]
+ 8004e34:	e8ac 0fff 	stmia.w	ip!, {r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, sl, fp}
+ 8004e38:	ecac 8a10 	vstmia	ip!, {s16-s31}
+ 8004e3c:	4813      	ldr	r0, [pc, #76]	; (8004e8c <PendSV+0x70>)
+ 8004e3e:	f04f 0100 	mov.w	r1, #0
+ 8004e42:	f04f 0200 	mov.w	r2, #0
+ 8004e46:	f04f 5c00 	mov.w	ip, #536870912	; 0x20000000
+ 8004e4a:	e88c 0007 	stmia.w	ip, {r0, r1, r2}
+ 8004e4e:	4670      	mov	r0, lr
+ 8004e50:	f000 f820 	bl	8004e94 <_ZN6hopter9interrupt14context_switch14pendsv_handler17h1aae53664e578b6bE>
+ 8004e54:	f241 4c00 	movw	ip, #5120	; 0x1400
+ 8004e58:	f2c2 0c00 	movt	ip, #8192	; 0x2000
+ 8004e5c:	f8dc c000 	ldr.w	ip, [ip]
+ 8004e60:	e8bc 0fff 	ldmia.w	ip!, {r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, sl, fp}
+ 8004e64:	f383 8809 	msr	PSP, r3
+ 8004e68:	f04f 5300 	mov.w	r3, #536870912	; 0x20000000
+ 8004e6c:	e883 0007 	stmia.w	r3, {r0, r1, r2}
+ 8004e70:	ecbc 8a10 	vldmia	ip!, {s16-s31}
+ 8004e74:	f3ef 8308 	mrs	r3, MSP
+ 8004e78:	4a05      	ldr	r2, [pc, #20]	; (8004e90 <PendSV+0x74>)
+ 8004e7a:	429a      	cmp	r2, r3
+ 8004e7c:	d102      	bne.n	8004e84 <PendSV+0x68>
+ 8004e7e:	f06f 0e12 	mvn.w	lr, #18
+ 8004e82:	4770      	bx	lr
+ 8004e84:	f7ff fddc 	bl	8004a40 <_ZN6hopter13unrecoverable3die17hfba4e70cb63f39c0E>
+ 8004e88:	defe      	udf	#254	; 0xfe
+ 8004e8a:	defe      	udf	#254	; 0xfe
