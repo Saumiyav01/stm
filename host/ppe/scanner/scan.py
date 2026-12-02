@@ -75,6 +75,11 @@ def _in_drop(segs: list[str]) -> bool:
     )
 
 
+# public names for ppe.scanner.sinks / inventory (same demangling and drop-context rules)
+segments = _segments
+in_drop_context = _in_drop
+
+
 def scan_elf(elf_path: Path, tool_version: str) -> list[Site]:
     data = elf_path.read_bytes()
     build_id = hashlib.sha256(data).hexdigest()
