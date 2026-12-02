@@ -2,7 +2,7 @@ PY ?= python3
 # Revision 8 gates: V1-V5, V3' (V3p, calibration), V2' (V2p, injection equivalence), R, V6, V7 (abstraction), V8-lite, V9 (campaign mechanics)
 GATES := V1 V2 V2p V3 V3p V4 V5 V6 V7 V8 V9 R
 
-.PHONY: facts-check test lint elfs calib-elfs bench-elfs equiv-elf $(addprefix gate-,$(GATES))
+.PHONY: facts-check test lint elfs calib-elfs bench-elfs equiv-elf f10m-elfs $(addprefix gate-,$(GATES))
 
 facts-check:
 	$(PY) scripts/facts_check.py
@@ -40,6 +40,20 @@ calib-elfs:
 		mkdir -p build/thumbv7em-none-eabihf/calib-$$c; \
 		cp firmware/target/thumbv7em-none-eabihf/release/calib build/thumbv7em-none-eabihf/calib-$$c/calib.elf || exit 1; \
 	done
+
+# f10m (firmware/src/f10m.rs, proposal 4): 3 configs x {hog off, on} x {shallow, deep} = 12 ELFs in
+# build/thumbv7em-none-eabihf/f10m-<config>[-hog][-deep]/f10m.elf. The f10 baseline ELFs (`elfs`)
+# are not affected: f10m is a separate binary behind feature `f10m`.
+f10m-elfs:
+	@command -v rustup >/dev/null && rustup toolchain list | grep -q '^segstk-rust' || { \
+		echo "f10m-elfs: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
+	@for c in B0 B1r B1c; do for h in "" hog; do for d in "" deep; do \
+		feats=qemu,f10m,$$c$${h:+,$$h}$${d:+,$$d}; \
+		dir=build/thumbv7em-none-eabihf/f10m-$$c$${h:+-$$h}$${d:+-$$d}; \
+		(cd firmware && cargo build --release --features $$feats --bin f10m) || exit 1; \
+		mkdir -p $$dir; \
+		cp firmware/target/thumbv7em-none-eabihf/release/f10m $$dir/f10m.elf || exit 1; \
+	done; done; done
 
 # V2' equivalence firmware (firmware/src/equiv.rs): one ELF; the run (class, site, trigger) is
 # patched into EQ_PARAMS by the host. Plain `spawn` (config B0): the unwound task is not restarted.
