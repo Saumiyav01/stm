@@ -23,7 +23,7 @@ from ppe.campaign.e1 import (
     plan_points,
     run_plan,
 )
-from ppe.campaign.point import PointNotReached
+from ppe.campaign.point import NotVictim, PointNotReached
 from ppe.inject.qemu_replay import golden_run
 
 NAME = re.compile(r"^f10m-(B0|B1r|B1c)(-hog)?(-deep)?$")
@@ -60,10 +60,9 @@ def prepare(job: BuildJob) -> tuple[BuildJob, list[Plan]]:
     off = measure_copyout_offset(job.elf, job.so, job.work, HORIZON_S)
     ctx = build_ctx(job.elf, job.so, job.config, job.hog, job.depth, off, job.tool_version)
     sites = inventory_sites(job.elf)
-    golden = golden_run(job.elf, job.so, sorted({s.dec for s in sites if s.dec}),
-                        job.work / "golden", HORIZON_S)
-    return (replace(job, copyout=off),
-            plan_points(ctx.t, ctx.b, sites, golden, job.work / "plan", HORIZON_S))
+    pcs = sorted({s.dec for s in sites if s.dec} | {m.pc for m in ctx.markers})
+    golden = golden_run(job.elf, job.so, pcs, job.work / "golden", HORIZON_S)
+    return replace(job, copyout=off), plan_points(sites, golden, ctx.markers)
 
 
 @cache
@@ -77,7 +76,7 @@ def run_one(args: tuple[BuildJob, Plan, int]) -> tuple[str, str]:
     ctx = _ctx(job)
     try:
         r = run_plan(ctx, plan, job.work / f"pt{n:04d}", HORIZON_S)
-    except PointNotReached as e:
+    except (PointNotReached, NotVictim) as e:
         return "unreachable", f"{job.config} {plan.site.func}+{plan.site.offset}: {e}"
     return "ok", r.model_dump_json()
 
@@ -88,7 +87,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--plugin", type=Path, default=Path("plugins/memtrace/memtrace.so"))
     ap.add_argument("--out", type=Path, default=Path("scratch/dryrun"))
     ap.add_argument("--tool-version", required=True)
-    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    ap.add_argument("--workers", type=int, default=os.cpu_count() or 2)
     ap.add_argument("--plan-only", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="at most N points per build (0 = all)")
     args = ap.parse_args(argv)

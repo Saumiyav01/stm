@@ -27,7 +27,7 @@ from ppe.inject.layout import (
 )
 from ppe.inject.qemu_replay import BL_SIZE
 from ppe.inject.qmp import Qmp
-from ppe.inject.rsp import LR, PC, Gdb, RspError
+from ppe.inject.rsp import LR, PC, Gdb
 from ppe.oracle.replay import Pass2Observer, _wait_for_sockets
 from ppe.qemu import launch
 from ppe.qemu.memtrace import SRAM, TraceRecord, plugin_for, read_trace, write_sites
@@ -42,6 +42,11 @@ MAX_FRAMES = 12
 
 class PointNotReached(Exception):
     """The program ended before `dec` was executed k times."""
+
+
+class NotVictim(Exception):
+    """The k-th execution of `dec` is not task-level code of the planned victim (the census came
+    from an unstopped golden trace, so the stop checks what it found)."""
 
 
 @dataclass(frozen=True)
@@ -59,6 +64,7 @@ class Sigma:
     ring_head: int  # O1 counters (proposal 4.1)
     ring_tail: int
     frames: tuple[int, ...]  # return addresses, innermost first (r7 chain)
+    thread: bool  # IPSR == 0 (FACT-XPSR)
 
 
 @dataclass(frozen=True)
@@ -114,7 +120,8 @@ def read_sigma(gdb: Gdb, t: Tools, o1: int, ring: int, site: SiteRec, text: tupl
     pc = gdb.read_reg(PC) & ~1
     return Sigma(task.intrinsic_priority, task.inherited_priority, task.state, task.is_unwinding,
                  who, _word(gdb, TLS_ADDR + 4), _word(gdb, TLS_PENDING), _word(gdb, ring),
-                 _word(gdb, ring + 4), frame_chain(gdb, pc, site.cls in ("P", "Pd"), text))
+                 _word(gdb, ring + 4), frame_chain(gdb, pc, site.cls in ("P", "Pd"), text),
+                 gdb.read_reg(XPSR) & IPSR_MASK == 0)
 
 
 def divert(gdb: Gdb, t: Tools, b: Binary, s: SiteRec) -> None:
@@ -131,8 +138,8 @@ def divert(gdb: Gdb, t: Tools, b: Binary, s: SiteRec) -> None:
         gdb.write_reg(PC, _block_start(b, s) | 1)
 
 
-def run_point(t: Tools, b: Binary, s: SiteRec, k: int, mode: Mode, observer: Pass2Observer,
-              o1: int, extra_sites: Sequence[int], workdir: Path, horizon_s: float) -> PointRun:
+def run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: Mode,
+              observer: Pass2Observer, o1: int, extra_sites: Sequence[int], workdir: Path, horizon_s: float) -> PointRun:
     if s.dec is None:
         raise ValueError(f"{s.func}: site has no decision instruction")
     workdir.mkdir(parents=True, exist_ok=True)
@@ -186,6 +193,8 @@ def run_point(t: Tools, b: Binary, s: SiteRec, k: int, mode: Mode, observer: Pas
                     gdb.set_breakpoint(s.dec)
             ring = o1 + observer.spec.ring_off
             sigma = read_sigma(gdb, t, o1, ring, s, text)
+            if not sigma.thread or sigma.victim_prio != victim_prio:
+                raise NotVictim(f"{s.func}+{s.offset} hit {k}: prio {sigma.victim_prio}, thread {sigma.thread}")
             gdb.clear_breakpoint(s.dec)
             if mode == "inject":
                 divert(gdb, t, b, s)
@@ -223,74 +232,3 @@ def run_point(t: Tools, b: Binary, s: SiteRec, k: int, mode: Mode, observer: Pas
 
 XPSR = 25  # FACT-XPSR: gdb register number of xpsr on QEMU's M-profile stub
 IPSR_MASK = 0x1FF  # ARMv7-M: IPSR = xpsr[8:0], 0 in thread mode
-
-
-@dataclass(frozen=True)
-class HitInfo:
-    """Who executed one hit of a decision instruction."""
-
-    prio: int  # intrinsic priority of the current task (main = 0)
-    thread: bool  # IPSR == 0: the hit is in task context, not in an exception handler
-
-
-def _current_prio(gdb: Gdb, t: Tools) -> int:
-    """Intrinsic priority of the current task; -1 before the first task exists (boot)."""
-    try:
-        task = _word(gdb, t.syms[CTXT_SYMBOL]) - TASK_FROM_CTXT
-        return decode_task(gdb.read_mem(task, TASK_SIZE)).intrinsic_priority
-    except (ValueError, RspError):
-        return -1
-
-
-def census(t: Tools, b: Binary, s: SiteRec, cap: int, workdir: Path,
-           horizon_s: float) -> list[HitInfo]:
-    """Run with stops at `dec` only (the schedule a point run at hit k replays) and record who
-    executed each of the first `cap` hits, in order."""
-    if s.dec is None:
-        raise ValueError(f"{s.func}: site has no decision instruction")
-    workdir.mkdir(parents=True, exist_ok=True)
-    plugin = plugin_for(t.so, t.elf, workdir / "census.trace")
-    sockdir = Path(tempfile.mkdtemp(prefix="ppe"))
-    debug = launch.Debug(sockdir / "gdb", sockdir / "qmp")
-    hop = successors(b, s.dec)
-    out: list[HitInfo] = []
-    with (workdir / "qemu.log").open("wb") as log:
-        proc = launch.start(launch.build_cmdline(t.elf, plugin, debug), log)
-        gdb: Gdb | None = None
-        qmp: Qmp | None = None
-        try:
-            _wait_for_sockets([debug.gdb_sock, debug.qmp_sock], proc, 10.0)
-            gdb = Gdb.connect(debug.gdb_sock, 10.0)
-            qmp = Qmp.connect(debug.qmp_sock, 10.0)
-            gdb.set_breakpoint(s.dec)
-            while len(out) < cap:
-                try:
-                    stop = gdb.cont(horizon_s)
-                except TimeoutError:
-                    break
-                if stop.exited or (gdb.read_reg(PC) & ~1) != s.dec:
-                    break
-                prio = _current_prio(gdb, t)
-                out.append(HitInfo(prio, gdb.read_reg(XPSR) & IPSR_MASK == 0))
-                gdb.clear_breakpoint(s.dec)
-                for h in hop:
-                    gdb.set_breakpoint(h)
-                if gdb.cont(horizon_s).exited:
-                    break
-                for h in hop:
-                    gdb.clear_breakpoint(h)
-                gdb.set_breakpoint(s.dec)
-            try:
-                qmp.execute("quit")
-            except OSError:  # the program already ended and QEMU went away
-                pass
-            proc.wait(timeout=30)
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-            for c in (gdb, qmp):
-                if c is not None:
-                    c.close()
-            shutil.rmtree(sockdir)
-    return out
