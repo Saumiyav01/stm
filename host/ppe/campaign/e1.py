@@ -24,7 +24,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from ppe.campaign.cleanup import CleanupMap, cleanup_map, kappa
-from ppe.campaign.point import HitInfo, Mode, PointRun, Sigma, census, run_point
+from ppe.campaign.point import Mode, PointRun, Sigma, run_point
 from ppe.inject.equiv import Tools, find_tools
 from ppe.inject.rsp import SP
 from ppe.oracle.replay import (
@@ -51,6 +51,7 @@ K_FRAMES = 10  # proposal 2.2: K consecutive periods
 LOG_MARKERS = ("s_entry", "s_ckpt")  # logged, never stopped at
 VICTIM_PRIOS = (4, 5)  # S and C (proposal 4.2); main (0) and the hog (7) never touch O1
 S_PRIO = 4
+C_PRIO = 5
 FRAME = re.compile(r"^F (\d+) ([0-9a-f]{8}) ([0-9a-f]{8})$", re.MULTILINE)  # FACT-F10M
 FIELDS = ("victim_prio", "victim_state", "victim_inherited", "nested_drop_cnt", "unwind_pending",
           "o1_owner", "ring_count", "head_slot", "tail_slot")  # fixed tie-break order (3.3)
@@ -84,24 +85,43 @@ def v2p_covered(s: SiteRec) -> bool:
     return s.via == ("svc" if s.cls in ("P", "Pd") else "call")
 
 
-def plan_points(t: Tools, b: Binary, sites: Sequence[SiteRec], golden: Sequence[TraceRecord],
-                workdir: Path, horizon_s: float) -> list[Plan]:
-    """For every site the golden run reaches: the first thread-mode hit of each victim task
-    (S and C), found by a census run that stops only at that site's `dec` (the schedule the point
-    run replays)."""
+HANDLER_CODE = ("hopter9interrupt", "more_stack", "wake_expired_tasks")  # FACT-XPSR: handler-mode functions
+
+
+def plan_points(sites: Sequence[SiteRec], golden: Sequence[TraceRecord],
+                markers: Sequence[Marker]) -> list[Plan]:
+    """Census from the unstopped golden trace, no debugger: the k-th execution of each `dec` and
+    the task that ran it. A context-switch segment (between two CTX_STORE events) belongs to the
+    consumer when it executes `o1_read_entry`, to the producer when it executes `s_ckpt`; a
+    segment with neither (or both) is skipped. Handler-mode functions are skipped by name. The
+    point run then checks task and mode at the stop (`NotVictim`), so a wrong label costs a
+    point, never a wrong verdict."""
+    by = {m.name: m.pc for m in markers}
+    seg_prio: dict[int, int] = {}
+    seg = 0
+    marks: dict[int, set[int]] = {}
+    sites_at: dict[int, list[tuple[int, int]]] = {}
+    want = {s.dec for s in sites if s.dec is not None}
+    for r in golden:
+        if r.kind is EventKind.CTX_STORE:
+            seg += 1
+        elif r.kind is EventKind.SITE:
+            if r.pc == by["o1_read_entry"]:
+                marks.setdefault(seg, set()).add(C_PRIO)
+            elif r.pc == by["s_ckpt"]:
+                marks.setdefault(seg, set()).add(S_PRIO)
+            if r.pc in want:
+                sites_at.setdefault(r.pc, []).append((seg, len(sites_at.get(r.pc, [])) + 1))
+    seg_prio = {g: next(iter(v)) for g, v in marks.items() if len(v) == 1}
     out: list[Plan] = []
-    seen: set[int] = set()
-    reached = {r.pc for r in golden if r.kind is EventKind.SITE}
     for s in sorted(sites, key=lambda x: (x.dec or 0, x.addr)):
-        if s.dec is None or s.dec in seen or s.dec not in reached:
+        if s.dec is None or any(h in s.func for h in HANDLER_CODE):
             continue
-        seen.add(s.dec)
-        hits: list[HitInfo] = census(t, b, s, 64, workdir / f"census-{s.dec:x}", horizon_s)
         firsts: dict[int, int] = {}
-        for n, h in enumerate(hits, 1):
-            if h.thread and h.prio in VICTIM_PRIOS:
-                firsts.setdefault(h.prio, n)
-        out += [Plan(x, k, p) for x in sites if x.dec == s.dec for p, k in sorted(firsts.items())]
+        for g, k in sites_at.get(s.dec, []):
+            if g in seg_prio:
+                firsts.setdefault(seg_prio[g], k)
+        out += [Plan(s, k, p) for p, k in sorted(firsts.items())]
     return out
 
 
@@ -266,7 +286,7 @@ def run_plan(ctx: BuildCtx, plan: Plan, workdir: Path, horizon_s: float) -> Poin
     extra = [m.pc for m in ctx.markers]
 
     def go(mode: Mode, stops: Sequence[Marker], tag: str) -> PointRun:
-        return run_point(ctx.t, ctx.b, s, k, mode, _observer(ctx, stops), ctx.o1, extra,
+        return run_point(ctx.t, ctx.b, s, k, plan.victim_prio, mode, _observer(ctx, stops), ctx.o1, extra,
                          workdir / tag, horizon_s)
 
     p1 = go("inject", [], "p1")
@@ -274,7 +294,7 @@ def run_plan(ctx: BuildCtx, plan: Plan, workdir: Path, horizon_s: float) -> Poin
     markers = [*ctx.markers, *([t3] if t3 else [])]
     stops = [m for m in markers if m.stop]
     obs2 = _observer(ctx, markers)
-    p2 = run_point(ctx.t, ctx.b, s, k, "inject", obs2, ctx.o1, extra, workdir / "p2", horizon_s)
+    p2 = run_point(ctx.t, ctx.b, s, k, plan.victim_prio, "inject", obs2, ctx.o1, extra, workdir / "p2", horizon_s)
     p2b = go("inject", markers, "p2b")
     c1 = go("control", [], "c1")
     c2 = go("control", [m for m in ctx.markers if m.stop], "c2")
