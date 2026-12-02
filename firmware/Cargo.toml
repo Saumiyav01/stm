@@ -18,11 +18,18 @@ hog = []
 deep = []
 # V3' calibration firmware (src/calib.rs, a separate binary; the f10 baseline ELFs are unaffected)
 calib = []
+# V2' equivalence firmware (src/equiv.rs, a separate binary; the f10 baseline ELFs are unaffected)
+equiv = []
 
 [[bin]]
 name = "calib"
 path = "src/calib.rs"
 required-features = ["calib"]
+
+[[bin]]
+name = "equiv"
+path = "src/equiv.rs"
+required-features = ["equiv"]
 
 [dependencies]
 hopter = { path = "../third_party/hopter", default-features = false, features = ["unwind"] }
