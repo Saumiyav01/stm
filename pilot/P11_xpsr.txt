@@ -1,0 +1,12 @@
+Evidence for FACT-XPSR (gdb register 25 on QEMU 6.2.0 netduinoplus2 is xpsr; IPSR = bits 8:0).
+Source: scratch/census_try.py on build/thumbv7em-none-eabihf/f10m-B1r/f10m.elf, stops at `dec` of each
+golden-reached site, reading register 25 and the current task priority (FACT-OFF).
+
+At a stop in thread-mode code (f10m::push, task level) the register reads 0x61000000, IPSR = 0.
+Hits per function, (current task priority, IPSR == 0):
+  f10m::push                      {(0, True): 8, (4, True): 20}
+  hopter::interrupt::systick::systick_handler       {(15, False): 64}
+  hopter::interrupt::context_switch::pendsv_handler {(15, False): 1, (0, False): 31, (4, False): 16, (5, False): 16}
+  hopter::interrupt::svc_handler::svc_handler       {(0, False): 54, (4, False): 10}
+  hopter::task::segmented_stack::more_stack         {(0, False): 28, (4, False): 21, (5, False): 15}
+The exception handlers (SysTick, PendSV, SVCall) report IPSR != 0, every task-level function IPSR == 0.
