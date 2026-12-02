@@ -1,0 +1,17 @@
+[package]
+name = "ppe-bench"
+version = "0.1.0"
+edition = "2021"
+
+# Annotated scanner benchmark (proposal 7.2, gate R). Standalone: not part of the f10 package,
+# so the f10 baseline ELFs are unaffected. Built by `make bench-elfs` with the patched toolchain
+# (rust-toolchain.toml in firmware/) and the inherited firmware/.cargo/config.toml; the compiler
+# axis (opt-level, lto) is set through CARGO_PROFILE_RELEASE_* by that target.
+[[bin]]
+name = "bench"
+path = "src/main.rs"
+
+[workspace]
+
+[profile.release]
+panic = "unwind"

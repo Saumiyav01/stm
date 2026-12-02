@@ -2,7 +2,7 @@ PY ?= python3
 # Revision 8 gates: V1-V5, V3' (V3p, calibration), V2' (no suite yet), R, V6, V7 (abstraction), V8-lite, V9 (campaign mechanics)
 GATES := V1 V2 V3 V3p V4 V5 V6 V7 V8 V9 R
 
-.PHONY: facts-check test lint elfs calib-elfs $(addprefix gate-,$(GATES))
+.PHONY: facts-check test lint elfs calib-elfs bench-elfs $(addprefix gate-,$(GATES))
 
 facts-check:
 	$(PY) scripts/facts_check.py
@@ -39,6 +39,23 @@ calib-elfs:
 		(cd firmware && cargo build --release --features qemu,$$c,calib --bin calib) || exit 1; \
 		mkdir -p build/thumbv7em-none-eabihf/calib-$$c; \
 		cp firmware/target/thumbv7em-none-eabihf/release/calib build/thumbv7em-none-eabihf/calib-$$c/calib.elf || exit 1; \
+	done
+
+# Gate R: the annotated scanner benchmark (firmware/bench) under the compiler variation axis of
+# proposal 7.3: opt-level 3 vs s, LTO off vs fat. Each setting leaves bench.elf and the same
+# compilation's bench.s (--emit=asm,link) in build/bench/<setting>/.
+BENCH_SETTINGS := O3:3:false O3-lto:3:fat Os:s:false Os-lto:s:fat
+bench-elfs:
+	@command -v rustup >/dev/null && rustup toolchain list | grep -q '^segstk-rust' || { \
+		echo "bench-elfs: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
+	@for spec in $(BENCH_SETTINGS); do \
+		name=$${spec%%:*}; rest=$${spec#*:}; opt=$${rest%%:*}; lto=$${rest#*:}; \
+		tgt=$$(pwd)/build/bench-target/$$name; \
+		(cd firmware/bench && CARGO_TARGET_DIR=$$tgt CARGO_PROFILE_RELEASE_OPT_LEVEL=$$opt \
+			CARGO_PROFILE_RELEASE_LTO=$$lto cargo rustc --release -- --emit=asm,link) || exit 1; \
+		mkdir -p build/bench/$$name; \
+		cp $$tgt/thumbv7em-none-eabihf/release/bench build/bench/$$name/bench.elf || exit 1; \
+		cp $$(ls -t $$tgt/thumbv7em-none-eabihf/release/deps/bench-*.s | head -1) build/bench/$$name/bench.s || exit 1; \
 	done
 
 # V6 (QEMU vs hardware) is outside paper 1 (P9). V9 is the former V7 (campaign mechanics).
