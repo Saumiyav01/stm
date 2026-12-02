@@ -10,7 +10,7 @@ from ppe.oracle.spec import OracleSpec
 from ppe.qemu.memtrace import EventKind, TraceRecord
 from ppe.schemas.models import InvalidReason, Omega, Outcome
 
-SHIFT_PER_STOP = 188  # FACT-RSP: ~188 instructions of SysTick shift per breakpoint stop
+SHIFT_PER_STOP = 188  # FACT-RSP: instruction footprint of one stop; used only to report residuals
 
 
 def bitband_access(trace: Sequence[TraceRecord]) -> bool:
@@ -18,14 +18,23 @@ def bitband_access(trace: Sequence[TraceRecord]) -> bool:
     return any(r.kind is EventKind.ALIAS for r in trace)
 
 
+def marker_sequence(markers: Sequence[Marker], trace: Sequence[TraceRecord]) -> list[tuple[int, str]]:
+    """Every marker hit as (icount, marker name), in execution order."""
+    return sorted((i, m.name) for m in markers for i in marker_hits(trace, m))
+
+
 def invalid_reasons(markers: Sequence[Marker], events: Sequence[MarkerEvent],
                     pass1: Sequence[TraceRecord], pass2: Sequence[TraceRecord],
-                    spec: OracleSpec, horizon_read: bool) -> list[InvalidReason]:
-    """Integrity rule: a run is oracle-invalid, never a recovery failure, when a marker PC is
-    not hit the expected number of times, a hit leaves the 188 * stops + eps bound, or an access
-    falls in the bit-band alias. (The determinism reason comes from `determinism_reasons`.)"""
+                    pass2_repeat: Sequence[TraceRecord], horizon_read: bool) -> list[InvalidReason]:
+    """Integrity rule (proposal 5.1, amended): a run is oracle-invalid, never a recovery failure,
+    when (a) a marker PC is not hit the expected number of times, (b) the markers are hit in a
+    different order in Pass 2 than in Pass 1, (c) a second Pass 2 with the same inputs gives a
+    different marker trace, or (e) an access falls in the bit-band alias. Reason (d), a
+    marker-independent predicate differing between stopped and unstopped runs, comes from the
+    caller (`determinism_reasons`). There is no icount bound: FACT-TICKSTOP shows the Pass-2 shift
+    is not a function of the stop count, so no 188 * stops + eps rule can be stated."""
     reasons: list[InvalidReason] = []
-    if bitband_access(pass1) or bitband_access(pass2):
+    if bitband_access(pass1) or bitband_access(pass2) or bitband_access(pass2_repeat):
         reasons.append("bitband-access")
     p1 = {m.name: marker_hits(pass1, m) for m in markers}
     p2 = {m.name: marker_hits(pass2, m) for m in markers}
@@ -35,22 +44,18 @@ def invalid_reasons(markers: Sequence[Marker], events: Sequence[MarkerEvent],
             or any(len(p2[m.name]) != stopped[m.name] for m in markers if m.stop)):
         reasons.append("marker-count")
         return reasons  # k-th hits cannot be paired when the counts differ
-    # stops before a hit = stopping-marker hits earlier in Pass 2 (each is one gdb stop)
-    is_stop = {m.name: m.stop for m in markers}
-    hits = sorted((i2, n, k) for n, v in p2.items() for k, i2 in enumerate(v))
-    before = 0
-    for i2, n, k in hits:
-        if abs(i2 - p1[n][k]) > SHIFT_PER_STOP * before + spec.shift_eps:
-            reasons.append("shift-bound")
-            break
-        before += is_stop[n]
+    seq2 = marker_sequence(markers, pass2)
+    if [n for _, n in marker_sequence(markers, pass1)] != [n for _, n in seq2]:
+        reasons.append("marker-order")
+    if seq2 != marker_sequence(markers, pass2_repeat):
+        reasons.append("non-repeatable")
     return reasons
 
 
 def shift_residuals(markers: Sequence[Marker], pass1: Sequence[TraceRecord],
                     pass2: Sequence[TraceRecord]) -> dict[str, list[int]]:
     """Per marker, for each hit: (icount in Pass 2 - icount in Pass 1) - 188 * stops before it.
-    Zero everywhere means the bound is exact (V3' reports the spread, proposal 5.1)."""
+    A measurement for the V3' report (proposal 5.1), not a validity rule."""
     p1 = {m.name: marker_hits(pass1, m) for m in markers}
     p2 = {m.name: marker_hits(pass2, m) for m in markers}
     if any(len(p1[n]) != len(p2[n]) for n in p1):

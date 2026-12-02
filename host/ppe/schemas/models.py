@@ -12,7 +12,8 @@ SiteClass = Literal["S1", "S2", "S3", "S4"]
 Terminal = Literal["none", "T0a", "T0b", "hang", "reset"]
 Validity = Literal["valid", "oracle-invalid"]
 # proposal 5.1 integrity rule + 5.2 bit-band rule
-InvalidReason = Literal["marker-count", "shift-bound", "bitband-access", "determinism"]
+InvalidReason = Literal["marker-count", "marker-order", "non-repeatable", "bitband-access",
+                        "determinism"]
 Label = Literal["recovered-clean", "recovered-with-exposure", "safe-but-stuck",
                 "unsafe-but-running"]
 

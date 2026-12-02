@@ -26,7 +26,6 @@ class OracleSpec(BaseModel):
     return_marker: str = Field(min_length=1)
     checkpoint_markers: tuple[str, ...]  # O1 is read at the first of these after t3
     # slack on the SysTick shift bound, measured in V3' (no default: not yet measured)
-    shift_eps: int = Field(ge=0)
 
     @property
     def ring_len(self) -> int:
