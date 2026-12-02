@@ -20,6 +20,7 @@ ENTRY_SYMBOL = re.compile(r"^_ZN6hopter6unwind6unwind18start_unwind_entry17h[0-9
 
 SRAM = range(0x20000000, 0x20020000)  # FACT-MEM
 CCMRAM = range(0x10000000, 0x10010000)  # FACT-MEM
+BITBAND_ALIAS = range(0x22000000, 0x24000000)  # FACT-BITBAND
 
 
 class EventKind(IntEnum):
@@ -29,6 +30,7 @@ class EventKind(IntEnum):
     SITE = 4
     UNWIND_ENTRY = 5
     SVC = 6  # `addr` holds the SVC number
+    ALIAS = 7  # load/store in the SRAM bit-band alias range (FACT-BITBAND); `addr` = alias address
 
 
 class TraceRecord(NamedTuple):

@@ -5,14 +5,16 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from elftools.elf.elffile import ELFFile
 
 from ppe.inject.layout import FinalState, Snapshot, take_final, take_snapshot, write_final
 from ppe.inject.qmp import Qmp
-from ppe.inject.rsp import LR, PC, Gdb
+from ppe.inject.rsp import LR, PC, Gdb, Stop
 from ppe.qemu import launch
 from ppe.qemu.memtrace import (
     EventKind,
@@ -30,6 +32,19 @@ BGE_SIZE = 2  # FACT-P01: prologue ends `bge.n .+8; svc 255`
 # FACT-EXIT: the F10 exit path is the only `bkpt 0xab` followed by `b .` (0xbeab, 0xe7fe)
 EXIT_PATTERN = bytes([0xAB, 0xBE, 0xFE, 0xE7])
 BGE_TARGET = 8  # FACT-P01: the taken branch lands 8 bytes after the `bge.n` (past svc + 2 shorts)
+
+
+class Observer(Protocol):
+    """Pass-2 hook (ADR-004): takes over the resume-to-exit step and reads RAM at the horizon."""
+
+    def drive(self, gdb: Gdb, exit_pc: int, horizon_s: float) -> Stop:
+        """Resume until the exit breakpoint, handling marker stops; return the exit stop.
+        Raises TimeoutError like `Gdb.cont` when the run hangs."""
+        ...
+
+    def at_horizon(self, gdb: Gdb) -> None:
+        """Called once with the target halted at the exit breakpoint or after a timeout."""
+        ...
 
 
 class PointNotReached(Exception):
@@ -132,10 +147,13 @@ def _wait_for(paths: list[Path], proc: subprocess.Popen[bytes], timeout_s: float
 
 
 def inject(elf: Path, so: Path, trigger: Trigger, k: int, workdir: Path,
-           horizon_s: float) -> RawRun:
+           horizon_s: float, extra_sites: Sequence[int] = (),
+           observer: Observer | None = None) -> RawRun:
+    """`extra_sites` are also logged as SITE events (marker PCs, both ADR-004 passes);
+    `observer` (Pass 2) replaces the final resume and reads RAM at the horizon."""
     workdir.mkdir(parents=True, exist_ok=True)
     sites, out = workdir / "inject.sites", workdir / "inject.trace"
-    write_sites(sites, [trigger.pc])
+    write_sites(sites, [trigger.pc, *extra_sites])
     plugin = plugin_for(so, elf, out, sites)
     # unix socket paths are limited to ~108 bytes, so they live in a short temp dir
     sockdir = Path(tempfile.mkdtemp(prefix="ppe"))
@@ -180,15 +198,19 @@ def inject(elf: Path, so: Path, trigger: Trigger, k: int, workdir: Path,
             exit_pc = exit_breakpoint(elf)
             gdb.set_breakpoint(exit_pc)
             try:
-                stop = gdb.cont(horizon_s)
+                stop = observer.drive(gdb, exit_pc, horizon_s) if observer else gdb.cont(horizon_s)
             except TimeoutError:
                 timed_out = True
                 gdb.interrupt(10.0)
+                if observer:
+                    observer.at_horizon(gdb)
                 final = take_final(gdb, syms, at_exit=False)
                 qmp.execute("quit")
             else:
                 if stop.exited or gdb.read_reg(PC) != exit_pc:
                     raise RuntimeError(f"run ended without stopping at {exit_pc:#x}: {stop}")
+                if observer:
+                    observer.at_horizon(gdb)
                 final = take_final(gdb, syms, at_exit=True)
                 gdb.clear_breakpoint(exit_pc)
                 gdb.cont(horizon_s)

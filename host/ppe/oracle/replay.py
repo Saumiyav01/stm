@@ -1,0 +1,165 @@
+"""Two-pass deterministic replay (ADR-004, proposal 5.1).
+
+Pass 1 = `inject` with the marker PCs logged as SITE events. Pass 2 = the same injection with
+the same marker PCs, stopping by breakpoint on each marker PC (never by Pass-1 icount) and doing
+nothing at a stop but reading the watched RAM ranges.
+"""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from ppe.inject.qemu_replay import RawRun, Trigger, inject
+from ppe.inject.rsp import PC, SP, Stop
+from ppe.oracle.ring import ReadSample, u32
+from ppe.oracle.spec import OracleSpec
+from ppe.qemu.memtrace import EventKind, TraceRecord, symbol_addrs
+
+SVC_LAND = 253  # FACT-P01B: TaskUnwindLand; the last one is t3
+THUMB32_PREFIXES = (0b11101, 0b11110, 0b11111)  # ARMv7-M: first halfword bits 15..11 of a 32-bit insn
+
+
+class MarkerGdb(Protocol):
+    """The part of `ppe.inject.rsp.Gdb` the Pass-2 driver uses."""
+
+    def set_breakpoint(self, addr: int) -> None: ...
+    def clear_breakpoint(self, addr: int) -> None: ...
+    def cont(self, timeout_s: float) -> Stop: ...
+    def read_reg(self, n: int) -> int: ...
+    def read_mem(self, addr: int, length: int) -> bytes: ...
+
+
+class MarkerHopFailed(RuntimeError):
+    """Stepping over a marker stop did not land on the next instruction (marker not straight-line)."""
+
+
+@dataclass(frozen=True)
+class Marker:
+    name: str  # "o1_read_entry", "o1_read_return", "t3", a checkpoint symbol
+    pc: int  # even address
+    via_svc: bool = False  # located as the SVC 253 instruction rather than a SITE event
+
+
+@dataclass(frozen=True)
+class MarkerEvent:
+    """One Pass-2 marker stop and what was read there."""
+
+    marker: str
+    hit: int  # 1-based hit index of this marker
+    stop: int  # 0-based index among all marker stops of the run
+    read: ReadSample | None = None  # o1_read_return
+    ring: bytes | None = None  # checkpoints, horizon
+
+
+def marker_hits(trace: Sequence[TraceRecord], m: Marker) -> list[int]:
+    """Instruction counts of each execution of the marker PC."""
+    if m.via_svc:
+        return [r.insn for r in trace
+                if r.kind is EventKind.SVC and r.pc == m.pc and r.addr == SVC_LAND]
+    return [r.insn for r in trace if r.kind is EventKind.SITE and r.pc == m.pc]
+
+
+def t3_marker(pass1: Sequence[TraceRecord]) -> Marker | None:
+    """PC of the last SVC 253 in Pass 1 (t3, FACT-P01B); None if no unwinding happened."""
+    pcs = [r.pc for r in pass1 if r.kind is EventKind.SVC and r.addr == SVC_LAND]
+    return Marker("t3", pcs[-1], via_svc=True) if pcs else None
+
+
+def spec_markers(spec: OracleSpec, syms: dict[str, int]) -> list[Marker]:
+    """Symbol markers from .symtab (Thumb bit cleared). A missing symbol is a hard error."""
+    names = [spec.entry_marker, spec.return_marker, *spec.checkpoint_markers]
+    missing = [n for n in names if n not in syms]
+    if missing:
+        raise ValueError(f"marker symbols not in ELF: {missing}")
+    return [Marker(n, syms[n] & ~1) for n in names]
+
+
+def insn_size(first_halfword: int) -> int:
+    return 4 if first_halfword >> 11 in THUMB32_PREFIXES else 2
+
+
+@dataclass
+class Pass2Observer:
+    """`Observer` for `inject`: PC breakpoints on the markers, memory reads only (ADR-004)."""
+
+    spec: OracleSpec
+    markers: list[Marker]
+    ring_addr: int
+    events: list[MarkerEvent] = field(default_factory=list)
+    horizon_ring: bytes | None = None
+    _hits: dict[str, int] = field(default_factory=dict)
+
+    def _read(self, gdb: MarkerGdb, m: Marker) -> tuple[ReadSample | None, bytes | None]:
+        if m.name == self.spec.return_marker:
+            buf = gdb.read_mem(gdb.read_reg(SP) + self.spec.copyout_sp_off, self.spec.rec_size)
+            head = u32(gdb.read_mem(self.ring_addr + self.spec.head_off, 4), 0)
+            tail = u32(gdb.read_mem(self.ring_addr + self.spec.tail_off, 4), 0)
+            return ReadSample(buf, head, tail), None
+        if m.name in self.spec.checkpoint_markers:
+            return None, gdb.read_mem(self.ring_addr, self.spec.ring_len)
+        return None, None
+
+    def drive(self, gdb: MarkerGdb, exit_pc: int, horizon_s: float) -> Stop:
+        by_pc = {m.pc: m for m in self.markers}
+        for pc in by_pc:
+            gdb.set_breakpoint(pc)
+        while True:
+            stop = gdb.cont(horizon_s)
+            if stop.exited:
+                return stop
+            pc = gdb.read_reg(PC)
+            if pc == exit_pc:
+                return stop
+            m = by_pc.get(pc)
+            if m is None:
+                raise RuntimeError(f"stopped at unexpected pc {pc:#x}")
+            n = self._hits[m.name] = self._hits.get(m.name, 0) + 1
+            read, ring = self._read(gdb, m)
+            self.events.append(MarkerEvent(m.name, n, len(self.events), read, ring))
+            # FACT-RSP: `c` at a breakpoint re-reports it, `s` skips plugin callbacks; hop with
+            # a second breakpoint on the next instruction instead.
+            nxt = pc + insn_size(int.from_bytes(gdb.read_mem(pc, 2), "little"))
+            gdb.clear_breakpoint(pc)
+            gdb.set_breakpoint(nxt)
+            hop = gdb.cont(horizon_s)
+            if hop.exited or gdb.read_reg(PC) != nxt:
+                raise MarkerHopFailed(f"{m.name} at {pc:#x}: did not reach {nxt:#x}")
+            gdb.clear_breakpoint(nxt)
+            gdb.set_breakpoint(pc)
+
+    def at_horizon(self, gdb: MarkerGdb) -> None:
+        self.horizon_ring = gdb.read_mem(self.ring_addr, self.spec.ring_len)
+
+
+@dataclass(frozen=True)
+class TwoPassRun:
+    pass1: RawRun
+    pass2: RawRun
+    markers: list[Marker]  # as used in both passes (t3 included when Pass 1 unwound)
+    events: list[MarkerEvent]
+    horizon_ring: bytes | None
+
+
+def run_two_pass(elf: Path, so: Path, trigger: Trigger, k: int, workdir: Path,
+                 horizon_s: float, spec: OracleSpec) -> TwoPassRun:
+    """Pass 1 (marker PCs logged) then Pass 2 (same injection, marker stops, reads)."""
+    syms = symbol_addrs(elf)
+    if spec.o1_symbol not in syms:
+        raise ValueError(f"{elf}: no {spec.o1_symbol} symbol")
+    symbol_markers = spec_markers(spec, syms)
+    pass1 = inject(elf, so, trigger, k, workdir / "pass1", horizon_s,
+                   extra_sites=[m.pc for m in symbol_markers])
+    t3 = t3_marker(pass1.trace)
+    markers = [*symbol_markers, *([t3] if t3 else [])]
+    obs = Pass2Observer(spec, markers, syms[spec.o1_symbol] + spec.ring_off)
+    # t3 is a stop-only marker; its PC is also in the logged SVC events of both passes
+    pass2 = inject(elf, so, trigger, k, workdir / "pass2", horizon_s,
+                   extra_sites=[m.pc for m in symbol_markers], observer=obs)
+    return TwoPassRun(pass1, pass2, markers, obs.events, obs.horizon_ring)
+
+
+__all__ = ["Marker", "MarkerEvent", "MarkerGdb", "MarkerHopFailed", "Pass2Observer", "TwoPassRun",
+           "insn_size", "marker_hits", "run_two_pass", "spec_markers",
+           "t3_marker"]
