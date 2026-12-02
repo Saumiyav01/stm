@@ -1,8 +1,8 @@
 PY ?= python3
-# Revision 8 gates: V1-V5, V2' V3' (no suite yet), R, V6, V7 (abstraction), V8-lite, V9 (campaign mechanics)
-GATES := V1 V2 V3 V4 V5 V6 V7 V8 V9 R
+# Revision 8 gates: V1-V5, V3' (V3p, calibration), V2' (no suite yet), R, V6, V7 (abstraction), V8-lite, V9 (campaign mechanics)
+GATES := V1 V2 V3 V3p V4 V5 V6 V7 V8 V9 R
 
-.PHONY: facts-check test lint elfs $(addprefix gate-,$(GATES))
+.PHONY: facts-check test lint elfs calib-elfs $(addprefix gate-,$(GATES))
 
 facts-check:
 	$(PY) scripts/facts_check.py
@@ -29,6 +29,17 @@ elfs:
 		mkdir -p $$dir; \
 		cp firmware/target/thumbv7em-none-eabihf/release/f10 $$dir/f10.elf || exit 1; \
 	done; done; done
+
+# V3' calibration firmware (firmware/src/calib.rs): a separate binary behind feature `calib`,
+# one ELF per spawn config. The f10 baseline ELFs above are not affected by it.
+calib-elfs:
+	@command -v rustup >/dev/null && rustup toolchain list | grep -q '^segstk-rust' || { \
+		echo "calib-elfs: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
+	@for c in B0 B1r B1c; do \
+		(cd firmware && cargo build --release --features qemu,$$c,calib --bin calib) || exit 1; \
+		mkdir -p build/thumbv7em-none-eabihf/calib-$$c; \
+		cp firmware/target/thumbv7em-none-eabihf/release/calib build/thumbv7em-none-eabihf/calib-$$c/calib.elf || exit 1; \
+	done
 
 # V6 (QEMU vs hardware) is outside paper 1 (P9). V9 is the former V7 (campaign mechanics).
 # V7 is now the abstraction measurement gate (proposal Section 3.3); V8 is V8-lite.

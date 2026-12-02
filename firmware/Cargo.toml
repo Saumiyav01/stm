@@ -16,6 +16,13 @@ B2c = []
 # Environment factors of E1 (independent of the config; both off = the verified baseline ELFs)
 hog = []
 deep = []
+# V3' calibration firmware (src/calib.rs, a separate binary; the f10 baseline ELFs are unaffected)
+calib = []
+
+[[bin]]
+name = "calib"
+path = "src/calib.rs"
+required-features = ["calib"]
 
 [dependencies]
 hopter = { path = "../third_party/hopter", default-features = false, features = ["unwind"] }
