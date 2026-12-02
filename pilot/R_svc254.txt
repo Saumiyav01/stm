@@ -1,0 +1,16 @@
+# FACT-SVC254 evidence (B0 f10.elf, sha256 808eb1cf...)
+svc 254 sites: 27; in drop_in_place functions: 27; functions: 27
+Source: third_party/hopter/src/interrupt/svc_handler.rs:38-44 (TaskMoreStackFromDrop = 254, 'when calling a drop handler function'), :200
+First site, prologue (same shape as FACT-P01, then two .short words):
+ 80001b0:	.word	0x08002e09
+
+080001b4 <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_stru
+ 80001b4:	mov.w	ip, #536870912	; 0x20000000
+ 80001b8:	ldr.w	ip, [ip]
+ 80001bc:	subs.w	ip, sp, ip
+ 80001c0:	cmp.w	ip, #24
+ 80001c4:	bge.n	80001cc <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..
+ 80001c6:	svc	254	; 0xfe
+ 80001c8:	movs	r6, r0
+ 80001ca:	movs	r0, r0
+ 80001cc:	push	{r4, r5, r6, r7, lr}
