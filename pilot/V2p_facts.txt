@@ -1,0 +1,220 @@
+# V2' facts evidence (Hopter 6d8b6f6, B0 f10.elf sha256 808eb1cf...)
+## UnwindInitContext (unwind.rs:790-868)
+
+/// The initial unwinding context. Only callee-saved registers,
+/// LR and SP are included.
+#[repr(C)]
+struct UnwindInitContext {
+    r4: u32,
+    r5: u32,
+    r6: u32,
+    r7: u32,
+    r8: u32,
+    r9: u32,
+    r10: u32,
+    r11: u32,
+    lr: u32,
+    sp: u32,
+    /// The stacklet boundary before the unwinder is invoked.
+    before_unwind_stklet_bound: u32,
+    /// The boundary of the stacklet that the unwinder is running with.
+    unwinder_stklet_bound: u32,
+    #[cfg(armv7em)]
+    d8: u64,
+    #[cfg(armv7em)]
+    d9: u64,
+    #[cfg(armv7em)]
+    d10: u64,
+    #[cfg(armv7em)]
+...
+            // Allocate the initial stacklet for the unwinder.
+            "svc    {task_unwind_prep}",    // Allocate a new stacklet for unwinder.
+                                            // All registers will be preserved except
+                                            // `sp` and `lr`.
+            ".short 512",                   // Stacklet request size 2048 bytes.
+            ".short 0",                     // No stack argument.
+
+            // Prepare arguments in the stack.
+            "0:",
+            "ldr    r3, ={tls_mem_addr}",   // The execution starts here after the
+            "ldr    r3, [r3]",              // system call is completed. We save the
+                                            // boundary of the unwinder's stacklet
+                                            // into `r3`.
+
+            "vpush  {{d8-d15}}",            // Push `d8-d15` onto the stack. They will
+                                            // become part of the `UnwindInitContext`.
+            "push   {{r0-r3}}",             // Push `r0-r3` onto the stack. They will
+                                            // become part of the `UnwindInitContext`.
+            "push   {{r4-r11}}",            // Save callee-saved registers. They will
+                                            // become part of the `UnwindInitContext`.
+
+            // Prepare register arguments and create the unwind state struct.
+            "mov    r0, sp",                // Let `r0` point to `UnwindInitContext` struct.
+            "bl     {create_unwind_state}", // Call `create_unwind_state()`.
+
+            // Prepare register arguments and run the unwinder.
+
+## TLS (task_struct.rs:80-100, forced.rs:19-25, reset.rs:87-90)
+
+/// The task local storage to support the segmented stack and deferred panic.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct TaskLocalStorage {
+    /// The boundary address of the top stacklet.
+    pub(crate) stklet_bound: u32,
+    /// The number of drop functions that are currently present in the function
+    /// call stack. The modified compiler toolchain generates a prologue for
+    /// each drop function that increments the counter as well as an epilogue
+    /// that decrements it. Note that drop functions may nest so the value can
+    /// be greater than 1.
+    pub(crate) nested_drop_cnt: u32,
+    /// A boolean flag indicating if a panic call is pending. We cannot inject
+    /// a panic to a task if the task is running a drop handler function, in
+    /// which case we just set the panic pending flag. The modified compiler
+    /// toolchain generates an epilogue that checks this flag if the
+    /// [`nested_drop_cnt`](Self::nested_drop_cnt) is zero and diverts to panic
+    /// if the flag is set to true. See [`crate::unwind::forced`] for details.
+    pub(crate) unwind_pending: u32,
+}
+//!    let the task proceed with executing the function instead of immediately
+//!    diverting it to unwinding, even if the task does not enable dynamic
+//!    stack extension.
+//! 2. When the last (outmost) drop handler is returning, it checks if the
+//!    deferred unwinding pending flag is set. If so, instead of returning,
+//!    it will call [`deferred_unwind`].
+//!
+//! The compiler generates a special function prologue and epilogue for drop
+
+## P natural path (segmented_stack.rs:282-312), diverted_unwind/deferred_unwind (forced.rs:49-83)
+        let mut handle_limit_exceed = |tf: &mut TrapFrame| {
+            // If the task wants to start unwinding or is under unwinding,
+            // proceed to allocate a new stacklet even if the task does not
+            // enable dynamic stack extension.
+            if reason == MoreStackReason::Unwind || cur_task.is_unwinding() {
+            }
+            // If the overflowing function is a drop handler or if any
+            // active parent function is a drop handler, pend a panic. The
+            // pending panic will be invoked after all drop handlers have
+            // finished execution. This is done by the complier inserting
+            // an epilogue to all drop handlers. See the `unwind::forced`
+            // module for details. We proceed to allocate a new stacklet
+            // even if the task does not enabled dynamic stack extension,
+            // because we must not unwind from inside a drop handler.
+            else if reason == MoreStackReason::Drop || ctxt.tls.nested_drop_cnt > 0 {
+                ctxt.tls.unwind_pending = 1;
+            // If the overflowing function is not a drop handler and no
+            // drop handler is active, divert the function call to the
+            // stack unwinding entry to forcefully unwind the task.
+            } else if reason == MoreStackReason::Normal {
+                if !cur_task.is_unwinding() {
+                    tf.gp_regs.pc = unwind::forced::diverted_unwind as u32;
+
+                    // Do not allocate a new stacklet if the task is going
+                    // to be unwound.
+                    abort = true;
+                }
+            }
+//!    initialized by the power on reset assembly sequence
+//!    in [boot::reset](crate::boot::reset) and remains constant.
+
+use super::unwind;
+use crate::config;
+use core::arch::asm;
+
+/// Just jump to the entry point to start unwinding.
+#[naked]
+pub(crate) extern "C" fn diverted_unwind() {
+    unsafe {
+        asm!(
+            "ldr r0, ={start_unwind_entry}",
+            "bx  r0",
+            start_unwind_entry = sym unwind::start_unwind_entry,
+            options(noreturn)
+        )
+    }
+}
+
+/// See [module](crate::unwind::forced) level documentation for when this
+/// function will be called.
+#[naked]
+pub(crate) extern "C" fn deferred_unwind() {
+    unsafe {
+        asm!(
+            // Clear the deferred unwinding pending flag.
+            "movs r0, #0",
+            "ldr  r1, ={tls_mem_addr}",
+            "str  r0, [r1, #4]",
+            "str  r0, [r1, #8]",
+            // Jump to the entry point to start unwinding.
+            "ldr  r2, ={start_unwind_entry}",
+            "bx   r2",
+            tls_mem_addr = const config::__TLS_MEM_ADDR,
+
+## Builder (builder.rs:63-73, 148-156)
+        pub fn set_stack_limit(mut self, limit: usize) -> Self {
+            self.stack_limit = Some(limit);
+            self
+        }
+
+        /// Set the size of the first stacklet in bytes. Only meaningful when
+        /// dynamic stack extension is enabled. The setting is ignored when
+        /// dynamic stack extension is disabled.
+        pub fn set_stack_init_size(mut self, size: usize) -> Self {
+            self.stack_init_size = Some(size);
+            self
+            let initial = match self.stack_init_size {
+                Some(initial) => NonZeroUsize::new(initial),
+                None => None,
+            };
+            let limit = match self.stack_limit {
+                Some(limit) => NonZeroUsize::new(limit),
+                None => None,
+            };
+            let stack_config = StackConfig::Dynamic { initial, limit };
+
+## Drop prologue/epilogue as compiled in B0 (objdump), first svc 254 function
+080001b4 <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_struct..Task$GT$$GT$$GT$17h7059ecaf3343b700E>:
+ 80001b4:	mov.w	ip, #536870912	; 0x20000000
+ 80001b8:	ldr.w	ip, [ip]
+ 80001bc:	subs.w	ip, sp, ip
+ 80001c0:	cmp.w	ip, #24
+ 80001c4:	bge.n	80001cc <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_struct..Task$GT$$GT$$GT$17h7059ecaf3343b700E+0x18>
+ 80001c6:	svc	254	; 0xfe
+ 80001c8:	movs	r6, r0
+ 80001ca:	movs	r0, r0
+ 80001cc:	push	{r4, r5, r6, r7, lr}
+ 80001ce:	add	r7, sp, #12
+ 80001d0:	str.w	fp, [sp, #-4]!
+ 80001d4:	movs	r6, #4
+ 80001d6:	movs	r1, #1
+ 80001d8:	movt	r6, #8192	; 0x2000
+ 80001dc:	ldr	r5, [r6, #0]
+ 80001de:	str	r1, [r6, #0]
+ 80001e0:	adds	r1, r0, #1
+ 80001e2:	cmp	r1, #1
+ 80001e4:	bhi.n	80001fc <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_struct..Task$GT$$GT$$GT$17h7059ecaf3343b700E+0x48>
+ 80001e6:	cbz	r5, 80001ee <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_struct..Task$GT$$GT$$GT$17h7059ecaf3343b700E+0x3a>
+ 80001e8:	ldr.w	fp, [sp], #4
+ 80001ec:	pop	{r4, r5, r6, r7, pc}
+ 80001ee:	ldr	r0, [r6, #4]
+ 80001f0:	cbnz	r0, 8000222 <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_struct..Task$GT$$GT$$GT$17h7059ecaf3343b700E+0x6e>
+ 80001f2:	movs	r0, #0
+ 80001f4:	str	r0, [r6, #0]
+ 80001f6:	ldr.w	fp, [sp], #4
+ 80001fa:	pop	{r4, r5, r6, r7, pc}
+ 80001fc:	adds	r1, r0, #4
+ 80001fe:	dmb	sy
+ 8000202:	ldrex	r2, [r1]
+ 8000206:	subs	r3, r2, #1
+ 8000208:	strex	r4, r3, [r1]
+ 800020c:	cmp	r4, #0
+ 800020e:	bne.n	8000202 <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_struct..Task$GT$$GT$$GT$17h7059ecaf3343b700E+0x4e>
+ 8000210:	cmp	r2, #1
+ 8000212:	bne.n	80001e6 <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_struct..Task$GT$$GT$$GT$17h7059ecaf3343b700E+0x32>
+ 8000214:	movs	r1, #188	; 0xbc
+ 8000216:	movs	r2, #4
+ 8000218:	dmb	sy
+ 800021c:	bl	8008bfc <__rust_dealloc>
+ 8000220:	b.n	80001e6 <_ZN4core3ptr105drop_in_place$LT$core..option..Option$LT$alloc..sync..Weak$LT$hopter..task..task_struct..Task$GT$$GT$$GT$17h7059ecaf3343b700E+0x32>
+ 8000222:	ldr	r0, [r6, #8]
+ 8000224:	blx	r0
