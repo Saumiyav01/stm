@@ -29,6 +29,9 @@ from ppe.inject.qemu_replay import golden_run
 
 NAME = re.compile(r"^f10m-(B0|B1r|B1c)(-hog)?(-deep)?$")
 HORIZON_S = 90.0  # wall seconds; a golden run needs about 15 s, and runs share the host
+# preparation runs must finish (rc 0); this only guards against a hang, and twelve of them share
+# the host at once (15 s alone, over 90 s together)
+PREP_TIMEOUT_S = 600.0
 
 
 @dataclass(frozen=True)
@@ -58,11 +61,11 @@ def builds(root: Path) -> list[Path]:
 
 def prepare(job: BuildJob) -> tuple[BuildJob, list[Plan]]:
     """Copy-out offset, golden run, census: the points of this build."""
-    off = measure_copyout_offset(job.elf, job.so, job.work, HORIZON_S)
+    off = measure_copyout_offset(job.elf, job.so, job.work, PREP_TIMEOUT_S)
     ctx = build_ctx(job.elf, job.so, job.config, job.hog, job.depth, off, job.tool_version)
     sites = inventory_sites(job.elf)
     pcs = sorted({s.dec for s in sites if s.dec} | {m.pc for m in ctx.markers})
-    golden = golden_run(job.elf, job.so, pcs, job.work / "golden", HORIZON_S, compact=True)
+    golden = golden_run(job.elf, job.so, pcs, job.work / "golden", PREP_TIMEOUT_S, compact=True)
     return replace(job, copyout=off), plan_points(sites, golden, ctx.markers)
 
 
