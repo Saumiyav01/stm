@@ -54,6 +54,22 @@ def read_trace(path: Path) -> list[TraceRecord]:
     ]
 
 
+def read_trace_events(path: Path) -> list[TraceRecord]:
+    """`read_trace` without the LOAD and STORE records, read in chunks: a hung run logs tens of
+    millions of them and the full list would not fit in memory."""
+    keep = {int(k) for k in EventKind} - {int(EventKind.LOAD), int(EventKind.STORE)}
+    out: list[TraceRecord] = []
+    with path.open("rb") as f:
+        if f.read(len(MAGIC)) != MAGIC:
+            raise ValueError(f"{path}: bad magic")
+        while chunk := f.read(_REC.size * 65536):
+            if len(chunk) % _REC.size:
+                raise ValueError(f"{path}: truncated record")
+            out += [TraceRecord(insn, pc, addr, EventKind(kind), size)
+                    for insn, pc, addr, kind, size in _REC.iter_unpack(chunk) if kind in keep]
+    return out
+
+
 def symbol_addrs(elf: Path) -> dict[str, int]:
     with elf.open("rb") as f:
         symtab = ELFFile(f).get_section_by_name(".symtab")
@@ -74,7 +90,8 @@ def write_sites(path: Path, addrs: list[int]) -> None:
     path.write_text("".join(f"{a:x}\n" for a in sorted(set(addrs))))
 
 
-def plugin_for(so: Path, elf: Path, out: Path, sites: Path | None = None) -> Plugin:
+def plugin_for(so: Path, elf: Path, out: Path, sites: Path | None = None,
+               compact: bool = False) -> Plugin:
     """Plugin args for `elf`: CUR_TASK_CTXT_PTR and start_unwind_entry resolved from .symtab.
 
     Symbol values of Thumb functions carry bit 0; the plugin matches instruction addresses.
@@ -85,4 +102,6 @@ def plugin_for(so: Path, elf: Path, out: Path, sites: Path | None = None) -> Plu
     args = [f"out={out}", f"entry={unwind_entry(syms, elf) & ~1:x}", f"ctx={syms[_CTX_SYMBOL]:x}"]
     if sites is not None:
         args.append(f"sites={sites}")
+    if compact:  # no LOAD/STORE records on disk (campaign point runs)
+        args.append("events=compact")
     return Plugin(so, tuple(args))
