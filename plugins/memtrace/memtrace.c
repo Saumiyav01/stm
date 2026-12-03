@@ -6,6 +6,9 @@
  *   entry=<hex>    address of start_unwind_entry (FACT-P01B), optional
  *   ctx=<hex>      address of CUR_TASK_CTXT_PTR (FACT-P05), optional
  *   sites=<path>   text file, one hex panic-site address per line, optional
+ *   events=compact do not write LOAD/STORE records (kinds 1, 2); every other kind is kept,
+ *                  so a hung run's trace stays small (campaign point runs)
+ *   events=full    the default: everything
  *
  * ALIAS events (kind 7) log any access in 0x22000000-0x23FFFFFF (FACT-BITBAND).
  *
@@ -60,6 +63,7 @@ static uint32_t ctx_addr;
 static bool have_entry;
 static bool have_ctx;
 static GHashTable *sites;
+static bool compact;
 
 static void put_le(uint8_t *p, uint64_t v, int n)
 {
@@ -106,7 +110,9 @@ static void mem_cb(unsigned int vcpu, qemu_plugin_meminfo_t info,
     if (store && have_ctx && vaddr == ctx_addr) {
         emit(EV_CTX_STORE, pc, (uint32_t)vaddr, size);
     } else {
-        emit(store ? EV_STORE : EV_LOAD, pc, (uint32_t)vaddr, size);
+        if (!compact) {
+            emit(store ? EV_STORE : EV_LOAD, pc, (uint32_t)vaddr, size);
+        }
     }
 }
 
@@ -252,6 +258,9 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id,
             ok = have_ctx = parse_hex(kv[1], &ctx_addr);
         } else if (ok && !strcmp(kv[0], "sites")) {
             ok = load_sites(kv[1]);
+        } else if (ok && !strcmp(kv[0], "events")) {
+            compact = !strcmp(kv[1], "compact");
+            ok = compact || !strcmp(kv[1], "full");
         } else {
             ok = false;
         }
