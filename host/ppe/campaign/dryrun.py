@@ -113,6 +113,7 @@ def main(argv: list[str] | None = None) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     rows: list[str] = []
     unreachable = 0
+    errors: list[str] = []
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         planned = list(pool.map(prepare, jobs))
         work = []
@@ -130,10 +131,13 @@ def main(argv: list[str] | None = None) -> None:
                 rows.append(text)
             else:
                 unreachable += status != "error"
+                if status == "error":
+                    errors.append(text)
                 print(status, text, file=sys.stderr)
     (args.out / "points.jsonl").write_text("\n".join(rows) + "\n")
     (args.out / "meta.json").write_text(json.dumps({"planned": len(work),
-                                                    "unreachable": unreachable}) + "\n")
+                                                    "unreachable": unreachable,
+                                                    "errors": errors}) + "\n")
     print(f"{len(rows)} points -> {args.out / 'points.jsonl'}")
 
 
