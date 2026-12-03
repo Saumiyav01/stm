@@ -75,7 +75,7 @@ def test_report_is_written(rows: list[PointResult]) -> None:
         elf = d / "f10m.elf"
         all_sites = inventory_sites(elf)
         g = golden_run(elf, PLUGIN, sorted({s.dec for s in all_sites if s.dec}),
-                       SCRATCH / d.name, 90.0)
+                       SCRATCH / d.name, 90.0, compact=True)
         reached = {r.pc for r in g if r.kind is EventKind.SITE}
         hit = [s for s in all_sites if s.dec in reached]
         rep = static_report(hit, cleanup_map(elf))
