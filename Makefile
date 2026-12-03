@@ -2,7 +2,7 @@ PY ?= python3
 # Revision 8 gates: V1-V5, V3' (V3p, calibration), V2' (V2p, injection equivalence), R, V6, V7 (abstraction), V8-lite, V9 (campaign mechanics)
 GATES := V1 V2 V2p V3 V3p V4 V5 V6 V7 V8 V9 R
 
-.PHONY: facts-check test lint elfs calib-elfs bench-elfs equiv-elf f10m-elfs $(addprefix gate-,$(GATES))
+.PHONY: facts-check test lint elfs calib-elfs bench-elfs equiv-elf f10m-elfs v8-elfs gate-V8-lite $(addprefix gate-,$(GATES))
 
 facts-check:
 	$(PY) scripts/facts_check.py
@@ -55,6 +55,18 @@ f10m-elfs:
 		cp firmware/target/thumbv7em-none-eabihf/release/f10m $$dir/f10m.elf || exit 1; \
 	done; done; done
 
+# V8-lite (proposal 8.1): seeded bug 1 on B1c (the H1 read path) and B1r, shallow, hog off.
+# Separate output directories: the twelve f10m ELFs above are not rebuilt or touched.
+v8-elfs:
+	@command -v rustup >/dev/null && rustup toolchain list | grep -q '^segstk-rust' || { \
+		echo "v8-elfs: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
+	@for c in B1c B1r; do \
+		dir=build/thumbv7em-none-eabihf/f10m-$$c-seeded1; \
+		(cd firmware && cargo build --release --features qemu,f10m,seeded-bug-1,$$c --bin f10m) || exit 1; \
+		mkdir -p $$dir; \
+		cp firmware/target/thumbv7em-none-eabihf/release/f10m $$dir/f10m.elf || exit 1; \
+	done
+
 # V2' equivalence firmware (firmware/src/equiv.rs): one ELF; the run (class, site, trigger) is
 # patched into EQ_PARAMS by the host. Plain `spawn` (config B0): the unwound task is not restarted.
 equiv-elf:
@@ -83,6 +95,9 @@ bench-elfs:
 
 # V6 (QEMU vs hardware) is outside paper 1 (P9). V9 is the former V7 (campaign mechanics).
 # V7 is now the abstraction measurement gate (proposal Section 3.3); V8 is V8-lite.
+# proposal names the gate V8-lite; the suite is validation/test_V8_lite.py
+gate-V8-lite: gate-V8
+
 $(addprefix gate-,$(GATES)): gate-%:
 	@ls validation/test_$*_*.py >/dev/null 2>&1 || { echo "gate-$*: no validation suite yet (validation/test_$*_*.py)"; exit 1; }
 	$(PY) -m pytest validation/test_$*_*.py

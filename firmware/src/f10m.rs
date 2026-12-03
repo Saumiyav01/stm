@@ -71,7 +71,7 @@ fn crc_of(r: &Rec) -> u32 {
 
 /// Writer step: write the slot, write its crc, then advance `tail` (proposal 4.1). The producer
 /// refuses to push at 16.
-#[inline(never)]
+#[cfg(not(feature = "seeded-bug-1"))] #[inline(never)]
 fn push(r: &mut Ring, seq: u32) -> bool {
     if r.tail.wrapping_sub(r.head) >= N_SLOTS as u32 {
         return false;
@@ -213,7 +213,7 @@ fn s_body() {
     while S_ITER.load(Ordering::SeqCst) < PERIODS {
         let seq = S_NEXT.load(Ordering::SeqCst);
         {
-            let mut g = O1.lock(); // FACT-MTX
+            #[cfg(feature = "seeded-bug-1")] let mut rb = seeded::Rollback(core::ptr::null_mut()); let mut g = O1.lock(); #[cfg(feature = "seeded-bug-1")] { rb.0 = &mut g.tail as *mut u32; } // FACT-MTX
             if update(&mut g, seq) {
                 S_NEXT.store(seq + 1, Ordering::SeqCst);
             }
@@ -294,4 +294,58 @@ fn main(_: cortex_m::Peripherals) {
     semihosting::terminate(true); // FACT-MAIN
     #[cfg(not(feature = "qemu"))]
     loop {}
+}
+
+// ---- V8-lite seeded bug 1 (proposal 8.1). Appended after every other item, and the two hooks
+// above stay on their original lines, so the panic locations and bytes of the twelve unseeded
+// f10m ELFs do not change.
+#[cfg(feature = "seeded-bug-1")]
+use seeded::push;
+
+/// Seeded bug 1: the writer publishes `tail` before it writes the slot, and the rollback guard of
+/// `s_body` is declared before the `MutexGuard`, so on a panic between the publish and the write
+/// the mutex is dropped first and `tail` is rolled back after, without the lock. The record is
+/// built in a separate frame (`make_rec`) so a panic point lies inside that window. C can read in
+/// it only where the faulted S is demoted (B0, B1c; FACT-UNWPRIO).
+// FACT-V8SEED
+#[cfg(feature = "seeded-bug-1")]
+mod seeded {
+    use super::{crc_of, Rec, Ring, N_SLOTS};
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    /// 1 between the publish of `tail` and the write of its slot.
+    static PUBLISHED: AtomicU32 = AtomicU32::new(0);
+
+    #[inline(never)]
+    pub fn push(r: &mut Ring, seq: u32) -> bool {
+        if r.tail.wrapping_sub(r.head) >= N_SLOTS as u32 {
+            return false;
+        }
+        let at = r.tail;
+        r.tail = r.tail.wrapping_add(1); // publish first: the bug
+        PUBLISHED.store(1, Ordering::SeqCst);
+        let rec = make_rec(seq);
+        r.slots[(at as usize) & (N_SLOTS - 1)] = rec;
+        PUBLISHED.store(0, Ordering::SeqCst);
+        true
+    }
+
+    #[inline(never)]
+    fn make_rec(seq: u32) -> Rec {
+        let mut rec = Rec { seq, payload: [seq * 0x11, seq * 0x13, seq * 0x17, seq * 0x19], crc: 0 };
+        rec.crc = crc_of(core::hint::black_box(&rec));
+        rec
+    }
+
+    /// Rolls `tail` back if a push published it and did not finish. Declared before the mutex
+    /// guard in `s_body`, so it is dropped after the guard: the rollback runs without the lock.
+    pub struct Rollback(pub *mut u32);
+
+    impl Drop for Rollback {
+        fn drop(&mut self) {
+            if !self.0.is_null() && PUBLISHED.swap(0, Ordering::SeqCst) == 1 {
+                unsafe { *self.0 = (*self.0).wrapping_sub(1) };
+            }
+        }
+    }
 }

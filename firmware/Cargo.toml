@@ -22,6 +22,8 @@ calib = []
 equiv = []
 # f10m (src/f10m.rs, a separate binary; proposal 4): O1 ring workload for E1
 f10m = []
+# V8-lite seeded bug 1 (proposal 8.1): only in the separate `make v8-elfs` builds
+seeded-bug-1 = []
 
 [[bin]]
 name = "calib"
