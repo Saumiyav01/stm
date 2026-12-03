@@ -1,0 +1,71 @@
+# V8-lite seeded bug 1 in f10m-B1c-seeded1 (make v8-elfs)
+# command: arm-none-eabi-objdump -d --no-show-raw-insn build/thumbv7em-none-eabihf/f10m-B1c-seeded1/f10m.elf
+
+## seeded::push
+- 8002330: `str r2, [r0, #4]` is the tail store (publish).
+- 800233c: PUBLISHED := 1.
+- 8002348: `bl make_rec`.
+- 800235e: `stmia` is the slot write.
+- 8002366: PUBLISHED := 0.
+
+080022f6 <_ZN4f10m6seeded4push17h46a414d7f358ad59E>:
+ 80022f6:	mov.w	ip, #536870912	; 0x20000000
+ 80022fa:	ldr.w	ip, [ip]
+ 80022fe:	subs.w	ip, sp, ip
+ 8002302:	cmp.w	ip, #64	; 0x40
+ 8002306:	bge.n	800230e <_ZN4f10m6seeded4push17h46a414d7f358ad59E+0x18>
+ 8002308:	svc	255	; 0xff
+ 800230a:	movs	r0, r2
+ 800230c:	movs	r0, r0
+ 800230e:	push	{r4, r5, r6, r7, lr}
+ 8002310:	add	r7, sp, #12
+ 8002312:	stmdb	sp!, {r8, r9, sl, fp}
+ 8002316:	sub	sp, #28
+ 8002318:	ldrd	r2, r6, [r0]
+ 800231c:	sub.w	sl, r6, r2
+ 8002320:	cmp.w	sl, #15
+ 8002324:	bhi.n	800236e <_ZN4f10m6seeded4push17h46a414d7f358ad59E+0x78>
+ 8002326:	movw	r8, #4848	; 0x12f0
+ 800232a:	adds	r2, r6, #1
+ 800232c:	add.w	fp, sp, #4
+ 8002330:	str	r2, [r0, #4]
+ 8002332:	movt	r8, #8192	; 0x2000
+ 8002336:	movs	r2, #1
+ 8002338:	dmb	sy
+ 800233c:	str.w	r2, [r8, #12]
+ 8002340:	mov	r9, r0
+ 8002342:	mov	r0, fp
+ 8002344:	dmb	sy
+ 8002348:	bl	8002380 <_ZN4f10m6seeded8make_rec17hf21c825ace3128afE>
+ 800234c:	and.w	r0, r6, #15
+ 8002350:	ldmia.w	fp, {r1, r2, r3, r4, r5, r6}
+ 8002354:	add.w	r0, r0, r0, lsl #1
+ 8002358:	add.w	r0, r9, r0, lsl #3
+ 800235c:	adds	r0, #8
+ 800235e:	stmia	r0!, {r1, r2, r3, r4, r5, r6}
+ 8002360:	movs	r0, #0
+ 8002362:	dmb	sy
+ 8002366:	str.w	r0, [r8, #12]
+ 800236a:	dmb	sy
+ 800236e:	movs	r0, #0
+ 8002370:	cmp.w	sl, #16
+ 8002374:	it	cc
+ 8002376:	movcc	r0, #1
+ 8002378:	add	sp, #28
+ 800237a:	ldmia.w	sp!, {r8, r9, sl, fp}
+ 800237e:	pop	{r4, r5, r6, r7, pc}
+
+
+## s_body landing pad: drop MutexGuard, then drop Rollback (the bug's order)
+ 8001ad2:	b.n	8001ad8 <_ZN6hopter4task10trampoline22restartable_task_entry17h44d2b3cf721c4cbaE+0x17c>
+ 8001ad4:	mov	r4, r0
+ 8001ad6:	movs	r5, #0
+ 8001ad8:	add	r0, sp, #4
+ 8001ada:	bl	80006e4 <_ZN4core3ptr70drop_in_place$LT$hopter..sync..mutex..MutexGuard$LT$f10m..Ring$GT$$GT$17hb58e5173359c3982E>
+ 8001ade:	b.n	8001ae2 <_ZN6hopter4task10trampoline22restartable_task_entry17h44d2b3cf721c4cbaE+0x186>
+ 8001ae0:	mov	r4, r0
+ 8001ae2:	mov	r0, r5
+ 8001ae4:	bl	800042a <_ZN4core3ptr43drop_in_place$LT$f10m..seeded..Rollback$GT$17ha5f237a75fa79132E>
+ 8001ae8:	b.n	8001af6 <_ZN6hopter4task10trampoline22restartable_task_entry17h44d2b3cf721c4cbaE+0x19a>
+ 8001aea:	bl	8009894 <_ZN4core9panicking16panic_in_cleanup17hce80302831c7c8feE>
+ 8001aee:	b.n	8001f4a <_ZN6hopter4task10trampoline22restartable_task_entry17h44d2b3cf721c4cbaE+0x5ee>
