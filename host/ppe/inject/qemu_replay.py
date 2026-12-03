@@ -101,15 +101,20 @@ def trigger_for(site: Site) -> Trigger:
 
 
 def golden_run(elf: Path, so: Path, pcs: list[int], workdir: Path,
-               timeout_s: float) -> list[TraceRecord]:
-    """Trace of an uninjected run that also logs every execution of each pc in `pcs`."""
+               timeout_s: float, compact: bool = False) -> list[TraceRecord]:
+    """Trace of an uninjected run that also logs every execution of each pc in `pcs`. With
+    `compact`, no LOAD/STORE records are written (callers that need only SITE, SVC, CTX_STORE,
+    UNWIND_ENTRY and ALIAS events)."""
     workdir.mkdir(parents=True, exist_ok=True)
     sites, out = workdir / "golden.sites", workdir / "golden.trace"
     write_sites(sites, pcs)
-    res = launch.run(elf, timeout_s, plugin_for(so, elf, out, sites))
+    res = launch.run(elf, timeout_s, plugin_for(so, elf, out, sites, compact=compact))
     if res.timed_out or res.returncode != 0:
         raise RuntimeError(f"golden run failed (timeout={res.timed_out}, rc={res.returncode})")
-    return read_trace(out)
+    trace = read_trace(out)
+    if compact:
+        out.unlink()
+    return trace
 
 
 def hits(trace: list[TraceRecord], pc: int) -> list[int]:

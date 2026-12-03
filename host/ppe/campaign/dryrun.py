@@ -62,7 +62,7 @@ def prepare(job: BuildJob) -> tuple[BuildJob, list[Plan]]:
     ctx = build_ctx(job.elf, job.so, job.config, job.hog, job.depth, off, job.tool_version)
     sites = inventory_sites(job.elf)
     pcs = sorted({s.dec for s in sites if s.dec} | {m.pc for m in ctx.markers})
-    golden = golden_run(job.elf, job.so, pcs, job.work / "golden", HORIZON_S)
+    golden = golden_run(job.elf, job.so, pcs, job.work / "golden", HORIZON_S, compact=True)
     return replace(job, copyout=off), plan_points(sites, golden, ctx.markers)
 
 
