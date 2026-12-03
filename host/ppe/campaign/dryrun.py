@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -76,9 +77,19 @@ def run_one(args: tuple[BuildJob, Plan, int]) -> tuple[str, str]:
     ctx = _ctx(job)
     try:
         r = run_plan(ctx, plan, job.work / f"pt{n:04d}", HORIZON_S)
+        shutil.rmtree(job.work / f"pt{n:04d}")
     except (PointNotReached, NotVictim) as e:
         return "unreachable", f"{job.config} {plan.site.func}+{plan.site.offset}: {e}"
     return "ok", r.model_dump_json()
+
+
+def run_guarded(args: tuple[BuildJob, Plan, int]) -> tuple[str, str]:
+    """An unexpected failure of one point is reported and counted, never fatal to the run."""
+    try:
+        return run_one(args)
+    except Exception as e:  # noqa: BLE001
+        job, plan, _ = args
+        return "error", f"{job.config} {plan.site.func}+{plan.site.offset}: {type(e).__name__}: {e}"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -87,7 +98,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--plugin", type=Path, default=Path("plugins/memtrace/memtrace.so"))
     ap.add_argument("--out", type=Path, default=Path("scratch/dryrun"))
     ap.add_argument("--tool-version", required=True)
-    ap.add_argument("--workers", type=int, default=os.cpu_count() or 2)
+    ap.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 2))
     ap.add_argument("--plan-only", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="at most N points per build (0 = all)")
     args = ap.parse_args(argv)
@@ -111,11 +122,11 @@ def main(argv: list[str] | None = None) -> None:
                   file=sys.stderr, flush=True)
         if args.plan_only:
             return
-        for status, text in pool.map(run_one, work):
+        for status, text in pool.map(run_guarded, work):
             if status == "ok":
                 rows.append(text)
             else:
-                unreachable += 1
+                unreachable += status != "error"
                 print(status, text, file=sys.stderr)
     (args.out / "points.jsonl").write_text("\n".join(rows) + "\n")
     (args.out / "meta.json").write_text(json.dumps({"planned": len(work),

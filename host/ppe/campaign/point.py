@@ -30,7 +30,7 @@ from ppe.inject.qmp import Qmp
 from ppe.inject.rsp import LR, PC, Gdb
 from ppe.oracle.replay import Pass2Observer, _wait_for_sockets
 from ppe.qemu import launch
-from ppe.qemu.memtrace import SRAM, TraceRecord, plugin_for, read_trace, write_sites
+from ppe.qemu.memtrace import SRAM, TraceRecord, plugin_for, read_trace_events, write_sites
 from ppe.scanner.cfg import Binary, Insn
 from ppe.scanner.inventory import SiteRec
 
@@ -143,9 +143,10 @@ def run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: M
     if s.dec is None:
         raise ValueError(f"{s.func}: site has no decision instruction")
     workdir.mkdir(parents=True, exist_ok=True)
-    sites, out = workdir / "point.sites", workdir / "point.trace"
+    (workdir / "_io").mkdir(parents=True, exist_ok=True)
+    sites, out = workdir / "_io" / "point.sites", workdir / "_io" / "point.trace"
     write_sites(sites, [s.dec, s.addr, *extra_sites])
-    plugin = plugin_for(t.so, t.elf, out, sites)
+    plugin = plugin_for(t.so, t.elf, out, sites, compact=True)
     sockdir = Path(tempfile.mkdtemp(prefix="ppe"))
     debug = launch.Debug(sockdir / "gdb", sockdir / "qmp")
     text = (min(lo for lo, _ in b.ranges), max(hi for _, hi in b.ranges))
@@ -225,7 +226,11 @@ def run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: M
             shutil.rmtree(sockdir)
     if sigma is None:
         raise RuntimeError("no sigma")
-    return PointRun(read_trace(out), sigma, observer.horizon_ring, owner_end, timed_out,
+    # LOAD/STORE records are not used by any verdict here (bit-band ALIAS, SITE, SVC, CTX_STORE and
+    # UNWIND_ENTRY are), and a hung run logs millions of them
+    events = read_trace_events(out)
+    shutil.rmtree(workdir / "_io")  # trace and sites parsed: nothing left on disk
+    return PointRun(events, sigma, observer.horizon_ring, owner_end, timed_out,
                     None if timed_out else proc.returncode,
                     (workdir / "qemu.log").read_text(errors="replace"), time.monotonic() - start)
 
