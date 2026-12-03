@@ -88,16 +88,15 @@ def v2p_covered(s: SiteRec) -> bool:
 HANDLER_CODE = ("hopter9interrupt", "more_stack", "wake_expired_tasks")  # FACT-XPSR: handler-mode functions
 
 
-def plan_points(sites: Sequence[SiteRec], golden: Sequence[TraceRecord],
-                markers: Sequence[Marker]) -> list[Plan]:
-    """Census from the unstopped golden trace, no debugger: the k-th execution of each `dec` and
-    the task that ran it. A context-switch segment (between two CTX_STORE events) belongs to the
-    consumer when it executes `o1_read_entry`, to the producer when it executes `s_ckpt`; a
-    segment with neither (or both) is skipped. Handler-mode functions are skipped by name. The
-    point run then checks task and mode at the stop (`NotVictim`), so a wrong label costs a
-    point, never a wrong verdict."""
+def victim_hits(sites: Sequence[SiteRec], golden: Sequence[TraceRecord],
+                markers: Sequence[Marker]) -> dict[int, list[tuple[int, int]]]:
+    """Census from the unstopped golden trace, no debugger: for each `dec`, every execution as
+    (k, victim priority), k counted over all executions. A context-switch segment (between two
+    CTX_STORE events) belongs to the consumer when it executes `o1_read_entry`, to the producer
+    when it executes `s_ckpt`; executions in a segment with neither (or both) are left out. The
+    point run then checks task and mode at the stop (`NotVictim`), so a wrong label costs a point,
+    never a wrong verdict."""
     by = {m.name: m.pc for m in markers}
-    seg_prio: dict[int, int] = {}
     seg = 0
     marks: dict[int, set[int]] = {}
     sites_at: dict[int, list[tuple[int, int]]] = {}
@@ -113,14 +112,21 @@ def plan_points(sites: Sequence[SiteRec], golden: Sequence[TraceRecord],
             if r.pc in want:
                 sites_at.setdefault(r.pc, []).append((seg, len(sites_at.get(r.pc, [])) + 1))
     seg_prio = {g: next(iter(v)) for g, v in marks.items() if len(v) == 1}
+    return {pc: [(k, seg_prio[g]) for g, k in hs if g in seg_prio] for pc, hs in sites_at.items()}
+
+
+def plan_points(sites: Sequence[SiteRec], golden: Sequence[TraceRecord],
+                markers: Sequence[Marker]) -> list[Plan]:
+    """The first thread-mode execution of each `dec` per victim task (`victim_hits`).
+    Handler-mode functions are skipped by name."""
+    hits = victim_hits(sites, golden, markers)
     out: list[Plan] = []
     for s in sorted(sites, key=lambda x: (x.dec or 0, x.addr)):
         if s.dec is None or any(h in s.func for h in HANDLER_CODE):
             continue
         firsts: dict[int, int] = {}
-        for g, k in sites_at.get(s.dec, []):
-            if g in seg_prio:
-                firsts.setdefault(seg_prio[g], k)
+        for k, p in hits.get(s.dec, []):
+            firsts.setdefault(p, k)
         out += [Plan(s, k, p) for p, k in sorted(firsts.items())]
     return out
 
@@ -231,6 +237,9 @@ class PointResult(BaseModel):
     sigma: dict[str, int | str | None]
     kappa: list[list[str]]
     wall_s: float
+    # S_read over the stop-matched control's reads: the "same build, no fault" negative control
+    # of V8-lite (8.1). None in rows written before it was recorded.
+    ctl_s_read: bool | None = None
 
 
 def signature(o: Omega, first: str) -> str:
@@ -297,7 +306,10 @@ def run_plan(ctx: BuildCtx, plan: Plan, workdir: Path, horizon_s: float) -> Poin
     p2 = run_point(ctx.t, ctx.b, s, k, plan.victim_prio, "inject", obs2, ctx.o1, extra, workdir / "p2", horizon_s)
     p2b = go("inject", markers, "p2b")
     c1 = go("control", [], "c1")
-    c2 = go("control", [m for m in ctx.markers if m.stop], "c2")
+    obs_c2 = _observer(ctx, [m for m in ctx.markers if m.stop])
+    c2 = run_point(ctx.t, ctx.b, s, k, plan.victim_prio, "control", obs_c2, ctx.o1, extra,
+                   workdir / "c2", horizon_s)
+    ctl_s_read = not any(v.exposed for v in read_verdicts(obs_c2.events, ctx.spec, crc_ok))
     del stops
     sigma = p2.sigma
     reasons = invalid_reasons(markers, obs2.events, p1.trace, p2.trace, p2b.trace,
@@ -332,7 +344,7 @@ def run_plan(ctx: BuildCtx, plan: Plan, workdir: Path, horizon_s: float) -> Poin
         v2p_covered=v2p_covered(s), dec=s.dec or 0, k=k, victim_prio=plan.victim_prio,
         omega=omega, first_violation=first, signature=signature(omega, first),
         timeline=timeline(p2.trace, markers), sigma=sigma_fields(sigma), kappa=kap,
-        wall_s=sum(r.wall_s for r in (p1, p2, p2b, c1, c2)))
+        wall_s=sum(r.wall_s for r in (p1, p2, p2b, c1, c2)), ctl_s_read=ctl_s_read)
 
 
 def timeline(trace: Sequence[TraceRecord], markers: Sequence[Marker]) -> dict[str, int | None]:
