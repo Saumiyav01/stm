@@ -54,6 +54,22 @@ def read_trace(path: Path) -> list[TraceRecord]:
     ]
 
 
+def last_insn(path: Path) -> int | None:
+    """Instruction count of the last complete record written so far (the plugin buffers its
+    output, so this lags the guest by at most one buffer)."""
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError:
+        return None
+    n = (size - len(MAGIC)) // _REC.size
+    if n <= 0:
+        return None
+    with path.open("rb") as f:
+        f.seek(len(MAGIC) + (n - 1) * _REC.size)
+        insn: int = _REC.unpack(f.read(_REC.size))[0]
+    return insn
+
+
 def read_trace_events(path: Path) -> list[TraceRecord]:
     """`read_trace` without the LOAD and STORE records, read in chunks: a hung run logs tens of
     millions of them and the full list would not fit in memory."""

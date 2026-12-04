@@ -111,6 +111,19 @@ class Gdb:
         self._sock.sendall(b"\x03")
         return self._recv(timeout_s)
 
+    def resume(self) -> None:
+        """Send `c` without waiting; pair with `wait_stop`."""
+        self._send("c")
+
+    def wait_stop(self, timeout_s: float) -> Stop:
+        """Wait up to `timeout_s` for the stop reply of a `resume`. On TimeoutError the target is
+        still running and nothing of the reply has been read, so the wait can be repeated."""
+        try:
+            reply = self._recv(timeout_s)
+        except EOFError:
+            return Stop(True, "")
+        return Stop(reply[:1] in ("W", "X"), reply)
+
     def cont(self, timeout_s: float) -> Stop:
         """Resume and wait up to `timeout_s` wall seconds; raises TimeoutError on a hang."""
         self._send("c")

@@ -45,3 +45,17 @@ def test_quantiles_are_sample_values() -> None:
     assert quantiles([3.0, 1.0, 2.0]) == [1.0, 1.0, 2.0, 3.0, 3.0]
     assert quantiles([4.0, 1.0, 3.0, 2.0], (0.5,)) == [2.0]
     assert quantiles([]) == []
+
+
+def test_last_insn_reads_the_last_complete_record(tmp_path: "Path") -> None:
+    import struct
+
+    from ppe.qemu.memtrace import MAGIC, last_insn
+
+    p = tmp_path / "t.trace"
+    assert last_insn(p) is None
+    rec = struct.Struct("<QIIBB")
+    p.write_bytes(MAGIC + rec.pack(5, 1, 0, 4, 0) + rec.pack(9, 2, 0, 3, 4) + b"\x01\x02")
+    assert last_insn(p) == 9
+    p.write_bytes(MAGIC)
+    assert last_insn(p) is None

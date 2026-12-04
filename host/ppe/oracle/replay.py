@@ -10,10 +10,10 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from ppe.inject.qemu_replay import RawRun, Trigger, exit_breakpoint, inject
 from ppe.inject.qmp import Qmp
@@ -149,10 +149,13 @@ class Pass2Observer:
         gdb.clear_breakpoint(nxt)
         gdb.set_breakpoint(pc)
 
-    def drive(self, gdb: MarkerGdb, exit_pc: int, horizon_s: float) -> Stop:
+    def drive(self, gdb: MarkerGdb, exit_pc: int, horizon_s: float,
+              reached: Callable[[], bool] | None = None, poll_s: float = 1.0) -> Stop:
+        """Run to `exit_pc`, servicing marker stops. TimeoutError when the guest horizon is
+        `reached()` (ADR-005) or, without `reached`, after `horizon_s` wall seconds."""
         self.arm(gdb)
         while True:
-            stop = gdb.cont(horizon_s)
+            stop = gdb.cont(horizon_s) if reached is None else _wait(gdb, reached, poll_s, horizon_s)
             if stop.exited:
                 return stop
             pc = gdb.read_reg(PC)
@@ -164,6 +167,34 @@ class Pass2Observer:
 
     def at_horizon(self, gdb: MarkerGdb) -> None:
         self.horizon_ring = gdb.read_mem(self.ring_addr, self.spec.ring_len)
+
+
+@runtime_checkable
+class _Waitable(MarkerGdb, Protocol):
+    def resume(self) -> None: ...
+    def wait_stop(self, timeout_s: float) -> Stop: ...
+
+
+class WallGuard(Exception):
+    """The wall-clock crash guard fired before the guest-time horizon: a harness failure, never
+    a verdict (ADR-005)."""
+
+
+def _wait(gdb: MarkerGdb, reached: Callable[[], bool], poll_s: float, guard_s: float) -> Stop:
+    """Resume and wait for the next stop, polling `reached` every `poll_s` wall seconds.
+    TimeoutError once the guest horizon is reached; WallGuard after `guard_s` without it."""
+    if not isinstance(gdb, _Waitable):
+        raise TypeError("a guest-time horizon needs resume/wait_stop")
+    start = time.monotonic()
+    gdb.resume()
+    while True:
+        try:
+            return gdb.wait_stop(poll_s)
+        except TimeoutError:
+            if reached():
+                raise
+            if time.monotonic() - start > guard_s:
+                raise WallGuard(f"no stop and guest horizon not reached after {guard_s} s") from None
 
 
 @dataclass(frozen=True)
