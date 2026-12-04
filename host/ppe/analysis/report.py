@@ -37,7 +37,7 @@ def stats(rows: Sequence[PointResult]) -> dict[str, object]:
 def write_csv(rows: Sequence[PointResult], path: Path) -> None:
     cols = ["cell", "config", "hog", "depth", "site_func", "site_offset", "site_cls", "k",
             "victim_prio", "validity", "s_state", "s_read", "s_iso", "l_others", "l_repl", "r",
-            "t", "signature", "failing", "exposed", "ctl_s_read"]
+            "t", "signature", "failing", "exposed", "ctl_s_read", "interleave_shift"]
     with path.open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(cols)
@@ -45,7 +45,8 @@ def write_csv(rows: Sequence[PointResult], path: Path) -> None:
             o = r.omega
             w.writerow([cell(r), r.config, r.hog, r.depth, r.site_func, r.site_offset, r.site_cls,
                         r.k, r.victim_prio, o.validity, o.s_state, o.s_read, o.s_iso, o.l_others,
-                        o.l_repl, o.r, o.t, r.signature, failing(r), exposed(r), r.ctl_s_read])
+                        o.l_repl, o.r, o.t, r.signature, failing(r), exposed(r), r.ctl_s_read,
+                        r.interleave_shift])
 
 
 def _pct(x: float) -> str:
@@ -65,13 +66,14 @@ def markdown(rows: Sequence[PointResult], meta: dict[str, object], manifest: dic
           f"`{manifest.get('freeze_tag', '?')}`. Tests as frozen in "
           "`docs/preregistration_E1.md`. QEMU counts are icount only; no timing claim."), "",
          "## Points per cell", "",
-         "| cell | points | valid | oracle-invalid | failing | exposed reads |",
-         "|---|---|---|---|---|---|"]
+         "| cell | points | valid | oracle-invalid | failing | exposed reads | interleave shift |",
+         "|---|---|---|---|---|---|---|"]
     for c in sorted(cells):
         rs = cells[c]
         v = [r for r in rs if r.omega.validity == "valid"]
         L.append(f"| {c} | {len(rs)} | {len(v)} | {len(rs) - len(v)} | "
-                 f"{sum(failing(r) for r in rs)} | {sum(exposed(r) for r in rs)} |")
+                 f"{sum(failing(r) for r in rs)} | {sum(exposed(r) for r in rs)} | "
+                 f"{sum(r.interleave_shift is True for r in rs)} |")
     errs = meta.get("errors")
     n_err = len(errs) if isinstance(errs, list) else 0
     L += ["", (f"Planned points that did not run: {meta.get('unreachable', '?')} unreachable "
