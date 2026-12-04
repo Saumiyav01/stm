@@ -55,7 +55,8 @@ def cell_of(d: Path) -> tuple[str, bool, str]:
 
 def builds(root: Path) -> list[Path]:
     order = {"B0": 0, "B1r": 1, "B1c": 2}
-    ds = [d for d in root.glob("f10m-*") if (d / "f10m.elf").is_file()]
+    # the twelve E1 builds only (NAME); f10m-*-seeded1 (V8-lite) is not part of the matrix
+    ds = [d for d in root.glob("f10m-*") if NAME.match(d.name) and (d / "f10m.elf").is_file()]
     return sorted(ds, key=lambda d: (order[cell_of(d)[0]], cell_of(d)[1], cell_of(d)[2]))
 
 
