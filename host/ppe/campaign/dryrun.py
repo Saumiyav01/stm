@@ -126,15 +126,20 @@ def main(argv: list[str] | None = None) -> None:
                   file=sys.stderr, flush=True)
         if args.plan_only:
             return
-        for status, text in pool.map(run_guarded, work):
-            if status == "ok":
-                rows.append(text)
-            else:
-                unreachable += status != "error"
-                if status == "error":
-                    errors.append(text)
-                print(status, text, file=sys.stderr)
+        # one line per finished point, flushed at once: a killed run keeps what it finished
+        with (args.out / "points.partial.jsonl").open("w") as part:
+            for status, text in pool.map(run_guarded, work):
+                if status == "ok":
+                    rows.append(text)
+                    part.write(text + "\n")
+                    part.flush()
+                else:
+                    unreachable += status != "error"
+                    if status == "error":
+                        errors.append(text)
+                    print(status, text, file=sys.stderr, flush=True)
     (args.out / "points.jsonl").write_text("\n".join(rows) + "\n")
+    (args.out / "points.partial.jsonl").unlink()
     (args.out / "meta.json").write_text(json.dumps({"planned": len(work),
                                                     "unreachable": unreachable,
                                                     "errors": errors}) + "\n")
