@@ -2,7 +2,7 @@
 (5.3), the ring part of S_state, and the outcome tuple Omega (2.2)."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from ppe.oracle.replay import Marker, MarkerEvent, marker_hits
 from ppe.oracle.ring import CrcOk, ReadSample, ReadVerdict, read_verdict, ring_invariants_ok
@@ -23,15 +23,37 @@ def marker_sequence(markers: Sequence[Marker], trace: Sequence[TraceRecord]) -> 
     return sorted((i, m.name) for m in markers for i in marker_hits(trace, m))
 
 
+def per_task(seq: Sequence[tuple[int, str]], task_of: Mapping[str, str]) -> dict[str, list[str]]:
+    """The marker names of `seq` split by the task that executes them, order kept (ADR-006).
+    A marker without a task is a hard error."""
+    missing = sorted({n for _, n in seq} - task_of.keys())
+    if missing:
+        raise ValueError(f"markers without a task: {missing}")
+    out: dict[str, list[str]] = {}
+    for _, n in seq:
+        out.setdefault(task_of[n], []).append(n)
+    return out
+
+
+def interleaving_shift(markers: Sequence[Marker], pass1: Sequence[TraceRecord],
+                       pass2: Sequence[TraceRecord]) -> bool:
+    """The global (cross-task) marker order differs between Pass 1 and Pass 2. A measured effect
+    of the Pass-2 stops (FACT-TICKSTOP, ADR-006), never a validity rule."""
+    return ([n for _, n in marker_sequence(markers, pass1)]
+            != [n for _, n in marker_sequence(markers, pass2)])
+
+
 def invalid_reasons(markers: Sequence[Marker], events: Sequence[MarkerEvent],
                     pass1: Sequence[TraceRecord], pass2: Sequence[TraceRecord],
-                    pass2_repeat: Sequence[TraceRecord], horizon_read: bool) -> list[InvalidReason]:
+                    pass2_repeat: Sequence[TraceRecord], horizon_read: bool,
+                    task_of: Mapping[str, str] | None = None) -> list[InvalidReason]:
     """Integrity rule (proposal 5.1, amended): a run is oracle-invalid, never a recovery failure,
     when (a) a marker PC is not hit the expected number of times, (b) the markers are hit in a
     different order in Pass 2 than in Pass 1, (c) a second Pass 2 with the same inputs gives a
     different marker trace, or (e) an access falls in the bit-band alias. Reason (d), a
     marker-independent predicate differing between stopped and unstopped runs, comes from the
-    caller (`determinism_reasons`). There is no icount bound: FACT-TICKSTOP shows the Pass-2 shift
+    caller (`determinism_reasons`). With `task_of` (marker name -> task, ADR-006) rule (b)
+    compares the order within each task only; without it the global order. There is no icount bound: FACT-TICKSTOP shows the Pass-2 shift
     is not a function of the stop count, so no 188 * stops + eps rule can be stated."""
     reasons: list[InvalidReason] = []
     if bitband_access(pass1) or bitband_access(pass2) or bitband_access(pass2_repeat):
@@ -44,8 +66,10 @@ def invalid_reasons(markers: Sequence[Marker], events: Sequence[MarkerEvent],
             or any(len(p2[m.name]) != stopped[m.name] for m in markers if m.stop)):
         reasons.append("marker-count")
         return reasons  # k-th hits cannot be paired when the counts differ
-    seq2 = marker_sequence(markers, pass2)
-    if [n for _, n in marker_sequence(markers, pass1)] != [n for _, n in seq2]:
+    seq1, seq2 = marker_sequence(markers, pass1), marker_sequence(markers, pass2)
+    same = (per_task(seq1, task_of) == per_task(seq2, task_of) if task_of is not None
+            else [n for _, n in seq1] == [n for _, n in seq2])
+    if not same:
         reasons.append("marker-order")
     if seq2 != marker_sequence(markers, pass2_repeat):
         reasons.append("non-repeatable")
