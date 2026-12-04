@@ -138,17 +138,44 @@ def divert(gdb: Gdb, t: Tools, b: Binary, s: SiteRec) -> None:
         gdb.write_reg(PC, _block_start(b, s) | 1)
 
 
+IO_ROOTS = (Path("/dev/shm/ppe_io"), Path("scratch/ppe_io"))
+
+
+def io_root() -> Path:
+    """Where a run's trace, sites file and sockets live: tmpfs if writable, else scratch/."""
+    for root in IO_ROOTS:
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            probe = Path(tempfile.mkdtemp(prefix="probe", dir=root))
+            probe.rmdir()
+        except OSError:
+            continue
+        return root
+    raise OSError(f"no writable I/O directory among {IO_ROOTS}")
+
+
 def run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: Mode,
               observer: Pass2Observer, o1: int, extra_sites: Sequence[int], workdir: Path, horizon_s: float) -> PointRun:
+    """One run. Its trace, sites file and sockets go to a fresh directory under `io_root()`,
+    removed when the run ends, whatever the outcome; only qemu.log stays in `workdir`."""
+    io = Path(tempfile.mkdtemp(prefix="pt", dir=io_root()))
+    try:
+        return _run_point(t, b, s, k, victim_prio, mode, observer, o1, extra_sites, workdir,
+                          horizon_s, io)
+    finally:
+        shutil.rmtree(io, ignore_errors=True)
+
+
+def _run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: Mode,
+               observer: Pass2Observer, o1: int, extra_sites: Sequence[int], workdir: Path,
+               horizon_s: float, io: Path) -> PointRun:
     if s.dec is None:
         raise ValueError(f"{s.func}: site has no decision instruction")
     workdir.mkdir(parents=True, exist_ok=True)
-    (workdir / "_io").mkdir(parents=True, exist_ok=True)
-    sites, out = workdir / "_io" / "point.sites", workdir / "_io" / "point.trace"
+    sites, out = io / "point.sites", io / "point.trace"
     write_sites(sites, [s.dec, s.addr, *extra_sites])
     plugin = plugin_for(t.so, t.elf, out, sites, compact=True)
-    sockdir = Path(tempfile.mkdtemp(prefix="ppe"))
-    debug = launch.Debug(sockdir / "gdb", sockdir / "qmp")
+    debug = launch.Debug(io / "gdb", io / "qmp")
     text = (min(lo for lo, _ in b.ranges), max(hi for _, hi in b.ranges))
     hop = successors(b, s.dec)
     start = time.monotonic()
@@ -223,13 +250,11 @@ def run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: M
             for c in (gdb, qmp):
                 if c is not None:
                     c.close()
-            shutil.rmtree(sockdir)
     if sigma is None:
         raise RuntimeError("no sigma")
     # LOAD/STORE records are not used by any verdict here (bit-band ALIAS, SITE, SVC, CTX_STORE and
     # UNWIND_ENTRY are), and a hung run logs millions of them
-    events = read_trace_events(out)
-    shutil.rmtree(workdir / "_io")  # trace and sites parsed: nothing left on disk
+    events = read_trace_events(out)  # the caller removes `io` right after
     return PointRun(events, sigma, observer.horizon_ring, owner_end, timed_out,
                     None if timed_out else proc.returncode,
                     (workdir / "qemu.log").read_text(errors="replace"), time.monotonic() - start)

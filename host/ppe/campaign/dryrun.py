@@ -28,7 +28,7 @@ from ppe.campaign.point import NotVictim, PointNotReached
 from ppe.inject.qemu_replay import golden_run
 
 NAME = re.compile(r"^f10m-(B0|B1r|B1c)(-hog)?(-deep)?$")
-HORIZON_S = 90.0  # wall seconds; a golden run needs about 15 s, and runs share the host
+HORIZON_S = 45.0  # wall-clock hang guard per run; a run alone takes about 15 s (3x margin)
 # preparation runs must finish (rc 0); this only guards against a hang, and twelve of them share
 # the host at once (15 s alone, over 90 s together)
 PREP_TIMEOUT_S = 600.0
