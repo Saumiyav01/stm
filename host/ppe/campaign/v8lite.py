@@ -76,7 +76,8 @@ def prepare(args: tuple[BuildJob, str]) -> tuple[BuildJob, list[Plan]]:
     pcs = sorted({dec} | {m.pc for m in ctx.markers})
     golden = golden_run(job.elf, job.so, pcs, job.work / "golden", PREP_TIMEOUT_S, compact=True)
     hits = victim_hits([site], golden, ctx.markers).get(dec, [])
-    return replace(job, copyout=off), [Plan(site, k, p) for k, p in hits if p == S_PRIO]
+    return (replace(job, copyout=off, golden_insn=golden[-1].insn),
+            [Plan(site, k, p) for k, p in hits if p == S_PRIO])
 
 
 def main(argv: list[str] | None = None) -> None:

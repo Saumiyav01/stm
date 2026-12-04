@@ -30,7 +30,14 @@ from ppe.inject.qmp import Qmp
 from ppe.inject.rsp import LR, PC, Gdb
 from ppe.oracle.replay import Pass2Observer, _wait_for_sockets
 from ppe.qemu import launch
-from ppe.qemu.memtrace import SRAM, TraceRecord, plugin_for, read_trace_events, write_sites
+from ppe.qemu.memtrace import (
+    SRAM,
+    TraceRecord,
+    last_insn,
+    plugin_for,
+    read_trace_events,
+    write_sites,
+)
 from ppe.scanner.cfg import Binary, Insn
 from ppe.scanner.inventory import SiteRec
 
@@ -155,20 +162,23 @@ def io_root() -> Path:
 
 
 def run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: Mode,
-              observer: Pass2Observer, o1: int, extra_sites: Sequence[int], workdir: Path, horizon_s: float) -> PointRun:
+              observer: Pass2Observer, o1: int, extra_sites: Sequence[int], workdir: Path,
+              horizon_s: float, horizon_insn: int) -> PointRun:
     """One run. Its trace, sites file and sockets go to a fresh directory under `io_root()`,
     removed when the run ends, whatever the outcome; only qemu.log stays in `workdir`."""
     io = Path(tempfile.mkdtemp(prefix="pt", dir=io_root()))
     try:
         return _run_point(t, b, s, k, victim_prio, mode, observer, o1, extra_sites, workdir,
-                          horizon_s, io)
+                          horizon_s, horizon_insn, io)
     finally:
         shutil.rmtree(io, ignore_errors=True)
 
 
 def _run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: Mode,
                observer: Pass2Observer, o1: int, extra_sites: Sequence[int], workdir: Path,
-               horizon_s: float, io: Path) -> PointRun:
+               horizon_s: float, horizon_insn: int, io: Path) -> PointRun:
+    """`horizon_insn`: guest-time horizon (ADR-005). A run that has not exited is ended once its
+    trace shows that many instructions; `horizon_s` is only the wall-clock crash guard."""
     if s.dec is None:
         raise ValueError(f"{s.func}: site has no decision instruction")
     workdir.mkdir(parents=True, exist_ok=True)
@@ -228,7 +238,8 @@ def _run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: 
                 divert(gdb, t, b, s)
             gdb.set_breakpoint(t.exit_pc)
             try:
-                stop = observer.drive(gdb, t.exit_pc, horizon_s)
+                stop = observer.drive(gdb, t.exit_pc, horizon_s,
+                                      lambda: (last_insn(out) or 0) >= horizon_insn)
             except TimeoutError:
                 timed_out = True
                 gdb.interrupt(10.0)

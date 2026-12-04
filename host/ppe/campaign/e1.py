@@ -290,25 +290,27 @@ def _observer(ctx: BuildCtx, markers: Sequence[Marker]) -> Pass2Observer:
     return Pass2Observer(ctx.spec, list(markers), ctx.o1 + ctx.spec.ring_off)
 
 
-def run_plan(ctx: BuildCtx, plan: Plan, workdir: Path, horizon_s: float) -> PointResult:
+def run_plan(ctx: BuildCtx, plan: Plan, workdir: Path, horizon_s: float,
+             horizon_insn: int) -> PointResult:
     s, k = plan.site, plan.k
     extra = [m.pc for m in ctx.markers]
 
     def go(mode: Mode, stops: Sequence[Marker], tag: str) -> PointRun:
         return run_point(ctx.t, ctx.b, s, k, plan.victim_prio, mode, _observer(ctx, stops), ctx.o1, extra,
-                         workdir / tag, horizon_s)
+                         workdir / tag, horizon_s, horizon_insn)
 
     p1 = go("inject", [], "p1")
     t3 = t3_marker(p1.trace)
     markers = [*ctx.markers, *([t3] if t3 else [])]
     stops = [m for m in markers if m.stop]
     obs2 = _observer(ctx, markers)
-    p2 = run_point(ctx.t, ctx.b, s, k, plan.victim_prio, "inject", obs2, ctx.o1, extra, workdir / "p2", horizon_s)
+    p2 = run_point(ctx.t, ctx.b, s, k, plan.victim_prio, "inject", obs2, ctx.o1, extra, workdir / "p2", horizon_s,
+                    horizon_insn)
     p2b = go("inject", markers, "p2b")
     c1 = go("control", [], "c1")
     obs_c2 = _observer(ctx, [m for m in ctx.markers if m.stop])
     c2 = run_point(ctx.t, ctx.b, s, k, plan.victim_prio, "control", obs_c2, ctx.o1, extra,
-                   workdir / "c2", horizon_s)
+                   workdir / "c2", horizon_s, horizon_insn)
     ctl_s_read = not any(v.exposed for v in read_verdicts(obs_c2.events, ctx.spec, crc_ok))
     del stops
     sigma = p2.sigma

@@ -28,7 +28,11 @@ from ppe.campaign.point import NotVictim, PointNotReached
 from ppe.inject.qemu_replay import golden_run
 
 NAME = re.compile(r"^f10m-(B0|B1r|B1c)(-hog)?(-deep)?$")
-HORIZON_S = 45.0  # wall-clock hang guard per run; a run alone takes about 15 s (3x margin)
+# ADR-005: a run that does not exit ends at a guest-time horizon, HANG_FACTOR times the golden
+# run's instruction count; HORIZON_S is only a wall-clock crash guard (a WallGuard is a harness
+# error, never a verdict)
+HANG_FACTOR = 2
+HORIZON_S = 600.0
 # preparation runs must finish (rc 0); this only guards against a hang, and twelve of them share
 # the host at once (15 s alone, over 90 s together)
 PREP_TIMEOUT_S = 600.0
@@ -44,6 +48,7 @@ class BuildJob:
     work: Path
     tool_version: str
     copyout: int = 0  # SP offset of the reader's copy-out buffer, measured by `prepare`
+    golden_insn: int = 0  # instructions of the golden run (last trace record), from `prepare`
 
 
 def cell_of(d: Path) -> tuple[str, bool, str]:
@@ -67,7 +72,8 @@ def prepare(job: BuildJob) -> tuple[BuildJob, list[Plan]]:
     sites = inventory_sites(job.elf)
     pcs = sorted({s.dec for s in sites if s.dec} | {m.pc for m in ctx.markers})
     golden = golden_run(job.elf, job.so, pcs, job.work / "golden", PREP_TIMEOUT_S, compact=True)
-    return replace(job, copyout=off), plan_points(sites, golden, ctx.markers)
+    return (replace(job, copyout=off, golden_insn=golden[-1].insn),
+            plan_points(sites, golden, ctx.markers))
 
 
 @cache
@@ -80,7 +86,9 @@ def run_one(args: tuple[BuildJob, Plan, int]) -> tuple[str, str]:
     job, plan, n = args
     ctx = _ctx(job)
     try:
-        r = run_plan(ctx, plan, job.work / f"pt{n:04d}", HORIZON_S)
+        if job.golden_insn <= 0:
+            raise ValueError("no golden instruction count: run `prepare` first")
+        r = run_plan(ctx, plan, job.work / f"pt{n:04d}", HORIZON_S, HANG_FACTOR * job.golden_insn)
         shutil.rmtree(job.work / f"pt{n:04d}")
     except (PointNotReached, NotVictim) as e:
         return "unreachable", f"{job.config} {plan.site.func}+{plan.site.offset}: {e}"
