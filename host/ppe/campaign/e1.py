@@ -38,7 +38,13 @@ from ppe.oracle.replay import (
 )
 from ppe.oracle.ring import U32, ReadSample, count, ring_invariants_ok, u32
 from ppe.oracle.spec import OracleSpec
-from ppe.oracle.two_pass import invalid_reasons, read_verdicts, ring_after_t3, ring_state_ok
+from ppe.oracle.two_pass import (
+    interleaving_shift,
+    invalid_reasons,
+    read_verdicts,
+    ring_after_t3,
+    ring_state_ok,
+)
 from ppe.qemu.memtrace import EventKind, TraceRecord
 from ppe.scanner.cfg import Binary, load_binary
 from ppe.scanner.inventory import SiteRec, scan_inventory
@@ -52,6 +58,14 @@ LOG_MARKERS = ("s_entry", "s_ckpt")  # logged, never stopped at
 VICTIM_PRIOS = (4, 5)  # S and C (proposal 4.2); main (0) and the hog (7) never touch O1
 S_PRIO = 4
 C_PRIO = 5
+# The task that executes each marker (FACT-MKTASK); t3 belongs to the victim (ADR-006)
+MARKER_TASK = {"s_entry": "S", "s_ckpt": "S", "o1_read_entry": "C", "o1_read_return": "C",
+               "o1_ckpt": "C"}  # FACT-MKTASK
+
+
+def task_of(victim_prio: int) -> dict[str, str]:
+    """Marker name -> task for a point whose victim has `victim_prio` (FACT-MKTASK)."""
+    return {**MARKER_TASK, "t3": "S" if victim_prio == S_PRIO else "C"}  # FACT-MKTASK
 FRAME = re.compile(r"^F (\d+) ([0-9a-f]{8}) ([0-9a-f]{8})$", re.MULTILINE)  # FACT-F10M
 FIELDS = ("victim_prio", "victim_state", "victim_inherited", "nested_drop_cnt", "unwind_pending",
           "o1_owner", "ring_count", "head_slot", "tail_slot")  # fixed tie-break order (3.3)
@@ -240,6 +254,9 @@ class PointResult(BaseModel):
     # S_read over the stop-matched control's reads: the "same build, no fault" negative control
     # of V8-lite (8.1). None in rows written before it was recorded.
     ctl_s_read: bool | None = None
+    # The Pass-2 stops changed the cross-task marker interleaving (ADR-006): measured, not a
+    # validity rule. None when the marker counts differ or in rows written before ADR-006.
+    interleave_shift: bool | None = None
 
 
 def signature(o: Omega, first: str) -> str:
@@ -315,7 +332,9 @@ def run_plan(ctx: BuildCtx, plan: Plan, workdir: Path, horizon_s: float,
     del stops
     sigma = p2.sigma
     reasons = invalid_reasons(markers, obs2.events, p1.trace, p2.trace, p2b.trace,
-                              p2.horizon_ring is not None)
+                              p2.horizon_ring is not None, task_of(plan.victim_prio))
+    shift = (None if "marker-count" in reasons
+             else interleaving_shift(markers, p1.trace, p2.trace))
     pr1 = preds(p1, c1, markers, ctx.spec, ctx.config, plan.victim_prio)
     pr2 = preds(p2, c2, markers, ctx.spec, ctx.config, plan.victim_prio)
     reasons += determinism(pr1, pr2)
@@ -346,7 +365,8 @@ def run_plan(ctx: BuildCtx, plan: Plan, workdir: Path, horizon_s: float,
         v2p_covered=v2p_covered(s), dec=s.dec or 0, k=k, victim_prio=plan.victim_prio,
         omega=omega, first_violation=first, signature=signature(omega, first),
         timeline=timeline(p2.trace, markers), sigma=sigma_fields(sigma), kappa=kap,
-        wall_s=sum(r.wall_s for r in (p1, p2, p2b, c1, c2)), ctl_s_read=ctl_s_read)
+        wall_s=sum(r.wall_s for r in (p1, p2, p2b, c1, c2)), ctl_s_read=ctl_s_read,
+        interleave_shift=shift)
 
 
 def timeline(trace: Sequence[TraceRecord], markers: Sequence[Marker]) -> dict[str, int | None]:
