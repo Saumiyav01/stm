@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from math import comb, isclose
+from pathlib import Path
 
 from ppe.analysis.stats import binom_tail_ge, holm, quantiles, sign_test, wilson, zero_count_upper
 
@@ -47,7 +48,7 @@ def test_quantiles_are_sample_values() -> None:
     assert quantiles([]) == []
 
 
-def test_last_insn_reads_the_last_complete_record(tmp_path: "Path") -> None:
+def test_last_insn_reads_the_last_complete_record(tmp_path: Path) -> None:
     import struct
 
     from ppe.qemu.memtrace import MAGIC, last_insn
