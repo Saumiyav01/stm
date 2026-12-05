@@ -28,7 +28,7 @@ from ppe.inject.layout import (
 from ppe.inject.qemu_replay import BL_SIZE
 from ppe.inject.qmp import Qmp
 from ppe.inject.rsp import LR, PC, Gdb
-from ppe.oracle.replay import Pass2Observer, _wait_for_sockets
+from ppe.oracle.replay import MarkerHopFailed, Pass2Observer, _wait_for_sockets
 from ppe.qemu import launch
 from ppe.qemu.memtrace import (
     SRAM,
@@ -161,6 +161,13 @@ def io_root() -> Path:
     raise OSError(f"no writable I/O directory among {IO_ROOTS}")
 
 
+def _no_clash(observer: Pass2Observer, dec: int, hop: Sequence[int]) -> None:
+    """A pending marker hop must not share an address with the site or its hop breakpoints."""
+    clash = observer.pending_hops & {dec, *hop}
+    if clash:
+        raise MarkerHopFailed(f"marker hop target {sorted(clash)} is a site breakpoint")
+
+
 def run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: Mode,
               observer: Pass2Observer, o1: int, extra_sites: Sequence[int], workdir: Path,
               horizon_s: float, horizon_insn: int) -> PointRun:
@@ -207,8 +214,8 @@ def _run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: 
                 if gdb.cont(horizon_s).exited:
                     raise PointNotReached(f"{s.func}+{s.offset}: {n} of {k} hits")
                 pc = gdb.read_reg(PC) & ~1
-                if observer.is_marker(pc):
-                    observer.service(gdb, pc, horizon_s)
+                if observer.handle(gdb, pc):
+                    _no_clash(observer, s.dec, hop)
                     continue
                 if pc != s.dec:
                     raise RuntimeError(f"stopped at {pc:#x}, expected {s.dec:#x}")
@@ -223,9 +230,9 @@ def _run_point(t: Tools, b: Binary, s: SiteRec, k: int, victim_prio: int, mode: 
                         at = gdb.read_reg(PC) & ~1
                         if at in hop:
                             break
-                        if not observer.is_marker(at):
+                        if not observer.handle(gdb, at):
                             raise RuntimeError(f"stopped at {at:#x} leaving {s.dec:#x}")
-                        observer.service(gdb, at, horizon_s)
+                        _no_clash(observer, s.dec, hop)
                     for h in hop:
                         gdb.clear_breakpoint(h)
                     gdb.set_breakpoint(s.dec)
