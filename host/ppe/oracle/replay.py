@@ -110,6 +110,9 @@ class Pass2Observer:
     horizon_ring: bytes | None = None
     _hits: dict[str, int] = field(default_factory=dict)
     _armed: set[int] = field(default_factory=set)
+    # hop target -> marker pc: hops whose next-instruction breakpoint has not been reached yet
+    # because another task stopped first (a context switch inside the hop)
+    _pending: dict[int, int] = field(default_factory=dict)
 
     def _read(self, gdb: MarkerGdb, m: Marker) -> tuple[ReadSample | None, bytes | None]:
         if m.name == self.spec.return_marker:
@@ -132,8 +135,14 @@ class Pass2Observer:
     def is_marker(self, pc: int) -> bool:
         return any(m.stop and m.pc == pc for m in self.markers)
 
-    def service(self, gdb: MarkerGdb, pc: int, horizon_s: float) -> None:
-        """Handle the stop at marker `pc`: read the watched ranges, hop past the breakpoint."""
+    @property
+    def pending_hops(self) -> frozenset[int]:
+        return frozenset(self._pending)
+
+    def service(self, gdb: MarkerGdb, pc: int) -> None:
+        """Handle the stop at marker `pc`: read the watched ranges and start the hop past the
+        breakpoint. The hop ends at the stop on the next instruction (`handle`); other stops,
+        of another task after a context switch, may come first and are handled by the caller."""
         m = next(x for x in self.markers if x.stop and x.pc == pc)
         n = self._hits[m.name] = self._hits.get(m.name, 0) + 1
         read, ring = self._read(gdb, m)
@@ -141,13 +150,28 @@ class Pass2Observer:
         # FACT-RSP: `c` at a breakpoint re-reports it, `s` skips plugin callbacks; hop with
         # a second breakpoint on the next instruction instead.
         nxt = pc + insn_size(int.from_bytes(gdb.read_mem(pc, 2), "little"))
+        if nxt in self._armed or nxt in self._pending:
+            raise MarkerHopFailed(f"{m.name} at {pc:#x}: hop target {nxt:#x} is a breakpoint")
         gdb.clear_breakpoint(pc)
         gdb.set_breakpoint(nxt)
-        hop = gdb.cont(horizon_s)
-        if hop.exited or gdb.read_reg(PC) != nxt:
-            raise MarkerHopFailed(f"{m.name} at {pc:#x}: did not reach {nxt:#x}")
-        gdb.clear_breakpoint(nxt)
-        gdb.set_breakpoint(pc)
+        self._pending[nxt] = pc
+
+    def handle(self, gdb: MarkerGdb, pc: int) -> bool:
+        """A stop at a marker (serviced) or at a pending hop target (hop completed: the marker
+        breakpoint is restored). False for any other stop."""
+        if pc in self._pending:
+            gdb.clear_breakpoint(pc)
+            gdb.set_breakpoint(self._pending.pop(pc))
+            return True
+        if self.is_marker(pc):
+            self.service(gdb, pc)
+            return True
+        return False
+
+    def _hops_done(self) -> None:
+        if self._pending:
+            raise MarkerHopFailed("run ended with hops not completed: " + ", ".join(
+                f"{m:#x} -> {h:#x}" for h, m in sorted(self._pending.items())))
 
     def drive(self, gdb: MarkerGdb, exit_pc: int, horizon_s: float,
               reached: Callable[[], bool] | None = None, poll_s: float = 1.0) -> Stop:
@@ -157,13 +181,14 @@ class Pass2Observer:
         while True:
             stop = gdb.cont(horizon_s) if reached is None else _wait(gdb, reached, poll_s, horizon_s)
             if stop.exited:
+                self._hops_done()
                 return stop
             pc = gdb.read_reg(PC)
             if pc == exit_pc:
+                self._hops_done()
                 return stop
-            if not self.is_marker(pc):
+            if not self.handle(gdb, pc):
                 raise RuntimeError(f"stopped at unexpected pc {pc:#x}")
-            self.service(gdb, pc, horizon_s)
 
     def at_horizon(self, gdb: MarkerGdb) -> None:
         self.horizon_ring = gdb.read_mem(self.ring_addr, self.spec.ring_len)
