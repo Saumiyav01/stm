@@ -23,7 +23,7 @@ Status: accepted (user choice "Option 1: per-task marker order", 2026-12-04)
 ## Decision
 - Rule (b) compares, for each task, the ordered list of marker names executed by that task in
   Pass 1 and in Pass 2 (`two_pass.invalid_reasons(..., task_of)`). The task of each marker is
-  fixed by FACT-MKTASK (`e1.MARKER_TASK`). t3 (the victim's `svc 253`) belongs to the victim.
+  fixed by FACT-MKTASK (`e1.MARKER_TASK`). t3 (the victim's `svc 253`) is its own group (Amendment 1).
   A marker without a task raises an error.
 - A different cross-task interleaving is not an invalid run. Every point records it in
   `PointResult.interleave_shift` (`two_pass.interleaving_shift`). The dry-run notes and the E1
@@ -32,6 +32,17 @@ Status: accepted (user choice "Option 1: per-task marker order", 2026-12-04)
   global sequences of the two Pass-2 runs, the determinism check (d) and the bit-band rule (e).
   No QEMU flag, predicate or injection rule changes. Without `task_of` the function keeps the
   old global rule (validation/test_P8a_two_pass_oracle.py still holds).
+
+## Amendment 1 (2026-12-05): t3 is its own group
+- The first version put t3 in the victim's group. The `--limit 8` dry run under that rule had
+  4 of 72 points oracle-invalid. All 4 were the same point: the MutexGuard-drop Pd site, victim
+  S, k = 2, in the four B1c builds. In `scratch/op_B1c_pd.log` the replacement S' (started by
+  concurrent restart while the old S unwinds, FACT-UNWPRIO) runs `s_ckpt` before the old S's t3
+  in Pass 2 and after it in Pass 1. That is two task instances interleaving, the effect this ADR
+  measures instead of checking.
+- After the injection the unwinding victim executes no marker except t3: every marker call is in
+  body code, none in a `Drop` impl or landing pad (FACT-MKTASK). t3 is therefore its own group
+  ("unwind") and is not ordered against S, S' or C. Its count is still checked by rule (a).
 
 ## Why S_iso and L_others stay exact
 - Both compare the injected run with the stop-matched control (proposal 5.1, 8): c2 stops at the
