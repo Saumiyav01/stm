@@ -50,8 +50,14 @@ def test_non_repeatable_still_compares_the_global_sequence() -> None:
         "non-repeatable"]
 
 
-def test_t3_belongs_to_the_victim_and_unknown_markers_fail() -> None:
-    assert task_of(4)["t3"] == "S" and task_of(5)["t3"] == "C"
+def test_t3_is_its_own_group_and_unknown_markers_fail() -> None:
+    assert task_of(4)["t3"] == task_of(5)["t3"] == "unwind"
+    # B1c: the replacement S' checkpoints before the old S's unwind lands (scratch/op_B1c_pd.log)
+    p1 = [(1, "s_ckpt"), (2, "t3"), (3, "s_ckpt")]
+    p2 = [(1, "s_ckpt"), (2, "s_ckpt"), (3, "t3")]
+    assert per_task(p1, task_of(4)) == per_task(p2, task_of(4))
+    with pytest.raises(ValueError):
+        task_of(7)
     assert per_task([(1, "s_ckpt"), (2, "o1_ckpt"), (3, "s_ckpt")], task_of(4)) == {
         "S": ["s_ckpt", "s_ckpt"], "C": ["o1_ckpt"]}
     with pytest.raises(ValueError):

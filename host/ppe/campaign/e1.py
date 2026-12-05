@@ -58,14 +58,19 @@ LOG_MARKERS = ("s_entry", "s_ckpt")  # logged, never stopped at
 VICTIM_PRIOS = (4, 5)  # S and C (proposal 4.2); main (0) and the hog (7) never touch O1
 S_PRIO = 4
 C_PRIO = 5
-# The task that executes each marker (FACT-MKTASK); t3 belongs to the victim (ADR-006)
+# The task that executes each marker (FACT-MKTASK, ADR-006). t3 is the only marker of the
+# victim's unwind and forms its own group: under B1c the replacement S' runs S's markers
+# concurrently with that unwind, so t3 is not ordered against them.
 MARKER_TASK = {"s_entry": "S", "s_ckpt": "S", "o1_read_entry": "C", "o1_read_return": "C",
-               "o1_ckpt": "C"}  # FACT-MKTASK
+               "o1_ckpt": "C", "t3": "unwind"}  # FACT-MKTASK
 
 
 def task_of(victim_prio: int) -> dict[str, str]:
-    """Marker name -> task for a point whose victim has `victim_prio` (FACT-MKTASK)."""
-    return {**MARKER_TASK, "t3": "S" if victim_prio == S_PRIO else "C"}  # FACT-MKTASK
+    """Marker name -> task group (FACT-MKTASK). The same for both victims: kept as a function
+    of the point so a later firmware can differ."""
+    if victim_prio not in VICTIM_PRIOS:
+        raise ValueError(f"victim priority {victim_prio} is neither S nor C")
+    return dict(MARKER_TASK)  # FACT-MKTASK
 FRAME = re.compile(r"^F (\d+) ([0-9a-f]{8}) ([0-9a-f]{8})$", re.MULTILINE)  # FACT-F10M
 FIELDS = ("victim_prio", "victim_state", "victim_inherited", "nested_drop_cnt", "unwind_pending",
           "o1_owner", "ring_count", "head_slot", "tail_slot")  # fixed tie-break order (3.3)
