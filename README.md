@@ -109,7 +109,8 @@ What each run is judged on, and what is deliberately left empty (details in `pil
 | `s_state`, `l_others`, `max_blocked_icount`, `t0` to `t3`, `terminal`, `label` | derived |
 | `l_replacement`, `recovered` | derived for restartable configs, `None` for `B0` |
 | `s_read` | derived by the two-pass oracle (`host/ppe/oracle/two_pass.py`, `read_verdicts()`): `True` when no accepted read at `o1_read_return` violates Inv_o. A point with no return stop is `True` by default. In `results/E1/points.jsonl` it is `True` for all 396 valid points and `None` for the 12 oracle-invalid points |
-| `s_isolation`, `d_out`, `missed_deadlines`, `detected`, `t4` | `None` in the single-pass classifier: the available evidence cannot decide them (`s_iso` and `l_others` are derived by the two-pass oracle) |
+| `s_isolation` (`s_iso`) | derived by the two-pass oracle, against the stop-matched control (`adr/ADR-004`); `None` in the single-pass classifier |
+| `d_out`, `missed_deadlines`, `detected`, `t4` | `None`: the available evidence cannot decide them |
 
 ## Rules of the repo
 
@@ -141,15 +142,23 @@ uv run --project host pytest host/tests/ validation/test_V9_campaign.py validati
 | V8-lite | seeded bug 1 positive control (`pilot/V8_lite.md`): PASS |
 | V9 | campaign mechanics: resume idempotency, unique keys, no missing derivable fields, schema validation, core pinning |
 
-Gate numbering follows proposal revision 8: V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9. The campaign-mechanics gate that used to be called V7 is now **V9**. Gates R (`pilot/R_scanner_benchmark.md`), V2′ (`pilot/V2p_equivalence.md`) and V3′ (`pilot/V3p_calibration.md`) are implemented and pass. V3′ executed 5 of the 1,000 required golden runs per config and infers the rest from determinism. V6 (QEMU against hardware) is outside paper 1.
+Gate numbering follows proposal revision 8: V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9. The campaign-mechanics gate that used to be called V7 is now **V9**. Gates R, V2′ and V3′ are implemented and pass:
+
+- **R** (`pilot/R_scanner_benchmark.md`): scanner recall and precision 1.000 in all 16 setting-and-class rows (the claim is scoped to `firmware/bench/` and this toolchain).
+- **V2′** (`pilot/V2p_equivalence.md`): every injected/natural pair passed, 0 failures in P 32, Pd 52, X 32 and E 52 pairs (95% upper bounds 8.9%, 5.6%, 8.9%, 5.6%).
+- **V3′** (`pilot/V3p_calibration.md`): 15 of 15 criteria pass; the oracle agrees with the reference model on 372 reads over 96 cells, with 0 false negatives and 0 false positives, and 0 of 96 cells are oracle-invalid.
+
+V3′ executed 5 of the 1,000 required golden runs per config. The other 995 are inferred, not measured: under `adr/ADR-003` (`-icount shift=0,align=off,sleep=off`) an identical firmware, stop schedule and injection give a byte-identical trace, and the 5 runs gave one distinct Pass-2 trace per config. Marker stops are covered by the 96-cell matrix (Pass 2 with stops against Pass 1 without) and by `FACT-TICKSTOP` (every stop advances the tick). `PPE_V3P_GOLDEN_RUNS=1000` executes all of them (about an hour).
+
+f10m oracle coverage: V5 itself runs on f10 builds only and was not re-run on f10m. The f10m builds are covered by `validation/test_V1_f10m.py` (boot determinism, site inventory, f10 baseline bytes), the two-pass oracle gates above, `validation/test_V8_lite.py` (`S_read` fires on the seeded f10m build and not on the unseeded one) and `validation/test_E1_record.py` (the committed E1 record is self-consistent). V6 (QEMU against hardware) is outside paper 1.
 
 ## E1 record campaign
 
-Status: **complete**. Frozen by the annotated tag `prereg-E1-v1` (`docs/preregistration_E1.md`; protocol in `adr/ADR-004`, `ADR-005`, `ADR-006`).
+Status: **complete**. Frozen by the annotated tag `prereg-E1-v1`. The frozen spec is `docs/preregistration_E1.md` plus the E1 plan and runner in `host/ppe/campaign/` (`e1run.py` refuses to start if they differ from the tag). `specs/campaign/matrix_16.json` is the earlier f10 spec; it is present at the tag but E1 does not read it. Protocol: `adr/ADR-004`, `ADR-005`, `ADR-006`.
 
 - 516 points planned over 12 f10m builds: 408 ran, 108 were unreachable, 0 harness errors. 12 of 408 points (2.9%) are oracle-invalid, inside the 5% budget.
 - Data: `results/E1/points.jsonl`, with `meta.json` and the sha256 `manifest.json` (dataset and every ELF). Analysis: `results/E1_report.md`, `results/E1_stats.json`, `results/E1_points.csv`.
-- H1: 0 exposed O1 reads in 132 valid B1c points (unconditional one-sided 95% upper bound 0.022); falsifier not met. Consumer reads inside the `[S' entry, t3]` critical window were observed at only 24 of those 132 points (24 reads in total), so the read-exercised bound is 0.117. B1r had none, so the paired B1c-vs-B1r test is uninformative. A point with no return stop has `s_read = True` by default. See `results/E1_read_exposure_breakdown.json` (`scripts/e1_read_exposure.py`). H2 is not measurable from this record. H3 is confirmatory and holds (4 failing signatures). H4 is a descriptive finding (held-out accuracy 0.666).
+- The paper leads with **H3** (confirmatory: 4 terminal failure signatures; in 1000 resamples hand-placed sites miss at least one signature in 87.5%, 10% random in 80.2%, 25% random in 32.8% and full enumeration in 0%) and reports **H1** with the read-exercised bound: 0 exposed reads, 24 of 132 valid B1c points exercised a read in the `[S' entry, t3]` window (24 reads in total), one-sided 95% upper bound **0.117**. The unconditional bound, 0.022 over all 132 points, is given for completeness only; falsifier not met. B1r had none, so the paired B1c-vs-B1r test is uninformative. A point with no return stop has `s_read = True` by default. See `results/E1_read_exposure_breakdown.json` (`scripts/e1_read_exposure.py`). H2 is not measurable from this record. H3 is confirmatory and holds (4 failing signatures). H4 is a descriptive finding: held-out accuracy 0.666 (22 classes, 11 non-homogeneous) shows that outcomes depend on fine-grained state beyond the static abstraction, not that the abstraction predicts them.
 - Known limits: V5 was not re-run on f10m, and Pass-2 stops shift the cross-task interleaving (`FACT-TICKSTOP`, `adr/ADR-006`), which the report counts per cell.
 - Re-run: `host/.venv/bin/python -m ppe.campaign.e1run` (about 5.3 h on 12 cores; refuses to start if frozen paths differ from the tag).
 
