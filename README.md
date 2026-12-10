@@ -112,6 +112,8 @@ What each run is judged on, and what is deliberately left empty (details in `pil
 | `s_isolation` (`s_iso`) | derived by the two-pass oracle, against the stop-matched control (`adr/ADR-004`); `None` in the single-pass classifier |
 | `d_out`, `missed_deadlines`, `detected`, `t4` | `None`: the available evidence cannot decide them |
 
+Footnote: `s_isolation` is the single-pass classifier's field and stays `None`. `s_iso` is the two-pass predicate on the oracle record (`Omega.s_iso`), derived by comparing the injected run with the stop-matched no-fault control. They are different fields, not the same value computed twice.
+
 ## Rules of the repo
 
 These are enforced by `CLAUDE.md`, `scripts/facts_check.py` and the gates:
@@ -158,8 +160,11 @@ Status: **complete**. Frozen by the annotated tag `prereg-E1-v1`. The frozen spe
 
 - 516 points planned over 12 f10m builds: 408 ran, 108 were unreachable, 0 harness errors. 12 of 408 points (2.9%) are oracle-invalid, inside the 5% budget.
 - Data: `results/E1/points.jsonl`, with `meta.json` and the sha256 `manifest.json` (dataset and every ELF). Analysis: `results/E1_report.md`, `results/E1_stats.json`, `results/E1_points.csv`.
-- The paper leads with **H3** (confirmatory: 4 terminal failure signatures; in 1000 resamples hand-placed sites miss at least one signature in 87.5%, 10% random in 80.2%, 25% random in 32.8% and full enumeration in 0%) and reports **H1** with the read-exercised bound: 0 exposed reads, 24 of 132 valid B1c points exercised a read in the `[S' entry, t3]` window (24 reads in total), one-sided 95% upper bound **0.117**. The unconditional bound, 0.022 over all 132 points, is given for completeness only; falsifier not met. B1r had none, so the paired B1c-vs-B1r test is uninformative. A point with no return stop has `s_read = True` by default. See `results/E1_read_exposure_breakdown.json` (`scripts/e1_read_exposure.py`). H2 is not measurable from this record. H3 is confirmatory and holds (4 failing signatures). H4 is a descriptive finding: held-out accuracy 0.666 (22 classes, 11 non-homogeneous) shows that outcomes depend on fine-grained state beyond the static abstraction, not that the abstraction predicts them.
-- Known limits: V5 was not re-run on f10m, and Pass-2 stops shift the cross-task interleaving (`FACT-TICKSTOP`, `adr/ADR-006`), which the report counts per cell.
+- The paper leads with **H3** and reports it as it came out. Its precondition holds (4 failing signatures, one at 4 points). Part (b) of the preregistered prediction holds (random-25% sampling misses a signature in 32.8% of 1000 resamples, Wilson [0.300, 0.358]; adjusted p = 0). Part (a) fails: hand-placed sites miss at least one signature in 87.5% of resamples, not in every one, so the prediction as a whole is **not supported**. Signature point counts over 396 valid points: 272, 48, 8 and 4 (plus 64 recovered points).
+- **H1** is a bounded non-falsification: 0 exposed reads; 24 of 132 valid B1c points exercised a read in the `[S' entry, t3]` window (24 reads in total), one-sided 95% upper bound **0.117** (0 of 24 read-exercised, 0 of 108 not exercised). The unconditional bound, 0.022 over all 132 points, is for completeness only. B1r had no read-exercised point, so the paired B1c-vs-B1r test is uninformative. A point with no return stop has `s_read = True` by default. See `results/E1_read_exposure_breakdown.json`.
+- **H2** is not measurable from this record. **H4** is a descriptive finding: held-out accuracy 0.666 (22 classes, 11 non-homogeneous) is below the majority-signature baseline 0.686 and the coarse static baseline 0.686 on the same splits (`results/E1_h4_baselines.json`), so the abstraction as built does not predict outcomes beyond the base rate. The non-homogeneous classes show the recorded state omits something that decides the outcome.
+- Protocol, hypotheses and the gate-to-artifact traceability table: `results/E1_protocol_addendum.md`. The 995 inferred V3' golden runs: `pilot/V3p_golden_run_inference.md`.
+- Known limits: V5 is validated on f10 only (f10m is gated by `test_V1_f10m.py`, V3′, V8-lite and `test_E1_record.py`), and Pass-2 stops shift the cross-task interleaving (`FACT-TICKSTOP`, `adr/ADR-006`), which the report counts per cell.
 - Re-run: `host/.venv/bin/python -m ppe.campaign.e1run` (about 5.3 h on 12 cores; refuses to start if frozen paths differ from the tag).
 
 ## Layout
