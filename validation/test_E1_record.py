@@ -43,3 +43,14 @@ def test_validity_and_verdicts_are_consistent() -> None:
             invalid += 1
             assert o["invalid_reasons"] and o["s_read"] is None
     assert invalid / len(rows()) <= 0.05
+
+
+def test_no_fault_controls_and_b0_sanity() -> None:
+    """Read-only oracle sanity on the f10m record: the stop-matched no-fault control never
+    exposes a read, and B0 (no restart) never has a replacement verdict."""
+    for r in rows():
+        assert r["ctl_s_read"] is True
+        o = r["omega"]
+        assert isinstance(o, dict)
+        if r["config"] == "B0" and o["validity"] == "valid":
+            assert o["l_repl"] is None and o["t"] == "hang"
