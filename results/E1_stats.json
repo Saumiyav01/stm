@@ -163,5 +163,14 @@
    "reject": false
   }
  },
- "points": 408
+ "points": 408,
+ "H1_read_exercised": {
+  "n_valid": 132,
+  "n_read_exercised": 24,
+  "total_c_reads": 24,
+  "exposed": 0,
+  "upper95_read_exercised": 0.11734615615494881,
+  "upper95_unconditional": 0.022439348489406652,
+  "post_hoc": true
+ }
 }

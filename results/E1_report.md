@@ -81,3 +81,13 @@ Split fields:
 | `[["L_repl", "R"], "", "none", true, false]` | 48 |
 | `[["L_others", "L_repl", "R"], "", "hang", false, false]` | 8 |
 | `[["L_others"], "", "hang", false, null]` | 4 |
+
+## H1 read-exercised caveat (post hoc)
+
+Added after the frozen analysis by `scripts/e1_regen_report.py`; the numbers above are unchanged.
+
+- `s_read` is true by default at a point with no `o1_read_return` stop, so the H1 count above includes points where no read could be exposed.
+- Consumer reads inside the critical window [S' entry, t3] were observed at 24 of 132 valid B1c points (24 reads in total).
+- One-sided exact 95% upper bound on the per-point exposure rate: **0.1173** among the 24 read-exercised points, against 0.0224 unconditional (n = 132).
+- B1r has no read-exercised point, so the paired B1c-vs-B1r test carries no information.
+- Source: `results/E1_read_exposure_breakdown.json`.
