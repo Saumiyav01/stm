@@ -1,0 +1,167 @@
+{
+ "H1": {
+  "n": 132,
+  "exposed": 0,
+  "upper95": 0.022439348489406652,
+  "pairs": 132,
+  "b1c_only": 0,
+  "b1r_only": 0,
+  "p_sign": 1.0,
+  "falsified": false
+ },
+ "H2": {
+  "measured": false,
+  "reason": "the record has no per-task running intervals or unlock time; the compact trace logs context switches without the incoming task (plugin API v1 cannot read guest memory), so H_res and I_sched are not separable"
+ },
+ "H3": {
+  "signatures": {
+   "[[], \"\", \"hang\", true, null]": [
+    272,
+    252
+   ],
+   "[[\"L_others\"], \"\", \"hang\", false, null]": [
+    4,
+    4
+   ],
+   "[[\"L_others\", \"L_repl\", \"R\"], \"\", \"hang\", false, false]": [
+    8,
+    8
+   ],
+   "[[\"L_repl\", \"R\"], \"\", \"none\", true, false]": [
+    48,
+    48
+   ]
+  },
+  "confirmatory": true,
+  "strategies": [
+   {
+    "name": "hand-placed",
+    "misses_any": 875,
+    "resamples": 1000,
+    "lower": 0.8530561617710384,
+    "upper": 0.8940737693647953,
+    "detect": {
+     "[[\"L_others\", \"L_repl\", \"R\"], \"\", \"hang\", false, false]": 0.469,
+     "[[\"L_others\"], \"\", \"hang\", false, null]": 0.261,
+     "[[\"L_repl\", \"R\"], \"\", \"none\", true, false]": 0.999,
+     "[[], \"\", \"hang\", true, null]": 1.0
+    }
+   },
+   {
+    "name": "random-10%",
+    "misses_any": 802,
+    "resamples": 1000,
+    "lower": 0.776166200305855,
+    "upper": 0.8255224375688698,
+    "detect": {
+     "[[\"L_others\", \"L_repl\", \"R\"], \"\", \"hang\", false, false]": 0.576,
+     "[[\"L_others\"], \"\", \"hang\", false, null]": 0.349,
+     "[[\"L_repl\", \"R\"], \"\", \"none\", true, false]": 0.999,
+     "[[], \"\", \"hang\", true, null]": 1.0
+    }
+   },
+   {
+    "name": "random-25%",
+    "misses_any": 328,
+    "resamples": 1000,
+    "lower": 0.2996080384525803,
+    "upper": 0.35770836646645066,
+    "detect": {
+     "[[\"L_others\", \"L_repl\", \"R\"], \"\", \"hang\", false, false]": 0.909,
+     "[[\"L_others\"], \"\", \"hang\", false, null]": 0.733,
+     "[[\"L_repl\", \"R\"], \"\", \"none\", true, false]": 1.0,
+     "[[], \"\", \"hang\", true, null]": 1.0
+    }
+   },
+   {
+    "name": "random-50%",
+    "misses_any": 72,
+    "resamples": 1000,
+    "lower": 0.05756392168091441,
+    "upper": 0.08971178358272076,
+    "detect": {
+     "[[\"L_others\", \"L_repl\", \"R\"], \"\", \"hang\", false, false]": 0.995,
+     "[[\"L_others\"], \"\", \"hang\", false, null]": 0.932,
+     "[[\"L_repl\", \"R\"], \"\", \"none\", true, false]": 1.0,
+     "[[], \"\", \"hang\", true, null]": 1.0
+    }
+   },
+   {
+    "name": "full",
+    "misses_any": 0,
+    "resamples": 1000,
+    "lower": 2.168404344971009e-19,
+    "upper": 0.0038267584855551234,
+    "detect": {
+     "[[\"L_others\", \"L_repl\", \"R\"], \"\", \"hang\", false, false]": 1.0,
+     "[[\"L_others\"], \"\", \"hang\", false, null]": 1.0,
+     "[[\"L_repl\", \"R\"], \"\", \"none\", true, false]": 1.0,
+     "[[], \"\", \"hang\", true, null]": 1.0
+    }
+   }
+  ],
+  "first_find": {
+   "[[], \"\", \"hang\", true, null]": 1.4542124542124542,
+   "[[\"L_others\"], \"\", \"hang\", false, null]": 79.4,
+   "[[\"L_others\", \"L_repl\", \"R\"], \"\", \"hang\", false, false]": 44.111111111111114,
+   "[[\"L_repl\", \"R\"], \"\", \"none\", true, false]": 8.10204081632653
+  },
+  "hand_misses_every": false,
+  "p_random25": 0.0,
+  "supported": false
+ },
+ "H4": {
+  "points": 396,
+  "classes": 22,
+  "ratio": 0.05555555555555555,
+  "class_sizes": [
+   84,
+   60,
+   24,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12,
+   12
+  ],
+  "split_fields": [
+   [
+    "victim_prio",
+    1
+   ]
+  ],
+  "irreducible": 11,
+  "held_out": 19800,
+  "predicted": 19800,
+  "accuracy": 0.6664141414141415,
+  "lower": 0.6598150498226929,
+  "upper": 0.6729486724926375,
+  "worst_split": 0.6060606060606061,
+  "interesting": false
+ },
+ "holm": {
+  "H3": {
+   "p_adj": 0.0,
+   "reject": true
+  },
+  "H1": {
+   "p_adj": 1.0,
+   "reject": false
+  }
+ },
+ "points": 408
+}
