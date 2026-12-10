@@ -39,10 +39,30 @@ def main() -> None:
             "upper95_unconditional": upper95(len(valid)) if exposed == 0 else None,
             "upper95_read_exercised": upper95(len(read)) if exposed_read == 0 else None,
         }
+    b1c, b1r = out["B1c"], out["B1r"]
+    n_valid, n_read = int(str(b1c["valid_points"])), int(str(b1c["points_with_c_reads"]))
+    contingency = {
+        "n_b1c_valid_points": n_valid,
+        "n_b1c_s_prime_seen": b1c["s_prime_entry_seen"],
+        # the record keeps no per-point count of o1_read_return stops: not derivable from points.jsonl
+        "n_b1c_with_return_stop": None,
+        "n_b1c_with_return_stop_note": "not recorded: points.jsonl has no per-point count of "
+                                       "o1_read_return stops; only c_reads in [S' entry, t3]",
+        "n_b1c_read_exercised": n_read,
+        "n_b1c_exposed": b1c["exposed_points"],
+        "upper_bound_read_exercised": b1c["upper95_read_exercised"],
+        "upper_bound_unconditional": b1c["upper95_unconditional"],
+        "b1r_read_exercised": b1r["points_with_c_reads"],
+        "paired_test_status": "uninformative" if b1r["points_with_c_reads"] == 0 else "informative",
+        "b1c_2x2": {"read_exercised": {"n": n_read, "exposed": b1c["exposed_among_read_exercised"]},
+                    "not_exercised": {"n": n_valid - n_read,
+                                      "exposed": int(str(b1c["exposed_points"]))
+                                      - int(str(b1c["exposed_among_read_exercised"]))}},
+    }
     OUT.write_text(json.dumps({
         "source": "results/E1/points.jsonl",
         "note": "c_reads counts reads in [S' entry, t3] only; s_read covers all return stops.",
-        "policies": out}, indent=1) + "\n")
+        **contingency, "policies": out}, indent=1) + "\n")
 
 
 if __name__ == "__main__":

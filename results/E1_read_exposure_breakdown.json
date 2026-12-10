@@ -1,6 +1,26 @@
 {
  "source": "results/E1/points.jsonl",
  "note": "c_reads counts reads in [S' entry, t3] only; s_read covers all return stops.",
+ "n_b1c_valid_points": 132,
+ "n_b1c_s_prime_seen": 60,
+ "n_b1c_with_return_stop": null,
+ "n_b1c_with_return_stop_note": "not recorded: points.jsonl has no per-point count of o1_read_return stops; only c_reads in [S' entry, t3]",
+ "n_b1c_read_exercised": 24,
+ "n_b1c_exposed": 0,
+ "upper_bound_read_exercised": 0.11734615615494881,
+ "upper_bound_unconditional": 0.022439348489406652,
+ "b1r_read_exercised": 0,
+ "paired_test_status": "uninformative",
+ "b1c_2x2": {
+  "read_exercised": {
+   "n": 24,
+   "exposed": 0
+  },
+  "not_exercised": {
+   "n": 108,
+   "exposed": 0
+  }
+ },
  "policies": {
   "B0": {
    "valid_points": 132,

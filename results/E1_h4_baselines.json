@@ -1,0 +1,36 @@
+{
+ "valid_points": 396,
+ "splits": 100,
+ "seed": 8,
+ "train_per_split": 198,
+ "test_per_split": 198,
+ "frozen_abstraction": {
+  "correct": 13195,
+  "accuracy": 0.6664141414141415,
+  "worst_split": 0.6060606060606061,
+  "wilson95": [
+   0.6598150498226929,
+   0.6729486724926375
+  ]
+ },
+ "signature_counts": {
+  "[[], \"\", \"hang\", true, null]": 272,
+  "[[], \"\", \"none\", true, true]": 64,
+  "[[\"L_repl\", \"R\"], \"\", \"none\", true, false]": 48,
+  "[[\"L_others\", \"L_repl\", \"R\"], \"\", \"hang\", false, false]": 8,
+  "[[\"L_others\"], \"\", \"hang\", false, null]": 4
+ },
+ "majority_class": {
+  "correct": 13587,
+  "tested": 19800,
+  "accuracy": 0.6862121212121212,
+  "worst_split": 0.6212121212121212
+ },
+ "coarse_static_class_kappa": {
+  "correct": 13581,
+  "tested": 19800,
+  "accuracy": 0.6859090909090909,
+  "worst_split": 0.6111111111111112
+ },
+ "chance_uniform_over_signatures": 0.2
+}

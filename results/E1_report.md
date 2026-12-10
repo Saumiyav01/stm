@@ -84,10 +84,38 @@ Split fields:
 
 ## H1 read-exercised caveat (post hoc)
 
-Added after the frozen analysis by `scripts/e1_regen_report.py`; the numbers above are unchanged.
+Added after the frozen analysis by `scripts/e1_regen_report.py`; every number above is unchanged. Protocol and traceability: `results/E1_protocol_addendum.md`.
 
-- `s_read` is true by default at a point with no `o1_read_return` stop, so the H1 count above includes points where no read could be exposed.
-- Consumer reads inside the critical window [S' entry, t3] were observed at 24 of 132 valid B1c points (24 reads in total).
-- One-sided exact 95% upper bound on the per-point exposure rate: **0.1173** among the 24 read-exercised points, against 0.0224 unconditional (n = 132).
-- B1r has no read-exercised point, so the paired B1c-vs-B1r test carries no information.
-- Source: `results/E1_read_exposure_breakdown.json`.
+**H1 is a bounded non-falsification, not a demonstration of safety.** No exposed read was found, and the bound that matters is the read-exercised one.
+
+| B1c valid points | exposed | not exposed |
+|---|---|---|
+| read-exercised (a consumer read began in [S' entry, t3]) | 0 / 24 | 24 |
+| not exercised | 0 / 108 | 108 |
+
+- One-sided exact 95% upper bound on the per-point exposure rate: **0.1173** over the 24 read-exercised points, 0.0224 unconditional (n = 132). Of the 132 points, S' entry was seen at 60.
+- B1r has 0 read-exercised points, so the paired B1c-vs-B1r test (0 vs 0, p = 1) carries no information.
+- Terminology: `S_read` is the oracle predicate over **all** `o1_read_return` stops of the Pass-2 run. It is true by default when there is none. `c_reads` (timeline) counts only reads that began inside [S' entry, t3], the window where the B1c claim is at risk. "Read-exercised" means `c_reads > 0`. The record keeps no per-point count of return stops, so the number of points with at least one return stop is not derivable from `points.jsonl` (`n_b1c_with_return_stop` is null in the breakdown file).
+- The preregistered falsifier is an accepted read at `o1_read_return` with Inv_o violated at a valid B1c point. It was not met; the seeded-bug control (V8-lite) shows the oracle can raise it (4 of 14 valid seeded B1c points, all with `interleave_shift`).
+
+## H3 denominators (post hoc restatement)
+
+- 408 points executed in 12 builds, 396 valid, 12 oracle-invalid (excluded); 108 planned points were unreachable.
+- Points per signature among the 396 valid points: `[[], "", "hang", true, null]` 272; `[["L_others"], "", "hang", false, null]` 4; `[[], "", "none", true, true]` 64; `[["L_others", "L_repl", "R"], "", "hang", false, false]` 8; `[["L_repl", "R"], "", "none", true, false]` 48.
+- The 4 failing signatures cover 332 of 396 valid points; the non-failing `none` signature covers 64.
+- Miss rates over 1000 resamples (in the table above): hand-placed 87.5%, random-10% 80.2%, random-25% 32.8%, random-50% 7.2%, full 0%.
+
+## H4 baselines (post hoc, same 100 half splits, seed 8, 198 train / 198 test points per split)
+
+| predictor | held-out accuracy | worst split |
+|---|---|---|
+| frozen state-class abstraction | 0.666 (Wilson [0.660, 0.673]) | 0.606 |
+| majority signature of the training half | 0.686 | 0.621 |
+| coarse static key (site class, kappa) | 0.686 | 0.611 |
+| uniform chance over 5 signatures | 0.200 | |
+
+The abstraction does **not** beat the majority-class or the coarse static predictor on pooled held-out accuracy. H4 stays a descriptive finding: it supports neither a claim that the abstraction predicts outcomes nor that static classes suffice. The 11 non-homogeneous classes (identical recorded state, different signature) show that the recorded state vector omits something that decides the outcome (Q, guard depth and stacklets are not recorded).
+
+## Scope of V5 on f10m
+
+V5 (`validation/test_V5_oracle.py`) is validated on the f10 builds. The f10m builds are gated by `validation/test_V1_f10m.py` (boot determinism, inventory, baseline bytes), the two-pass oracle gates V3' and P8a, `validation/test_V8_lite.py` (positive and negative controls on f10m) and `validation/test_E1_record.py` (the record is self-consistent, and every no-fault control had `S_read` true). V5 itself was not re-run on f10m.
