@@ -108,7 +108,8 @@ What each run is judged on, and what is deliberately left empty (details in `pil
 |---|---|
 | `s_state`, `l_others`, `max_blocked_icount`, `t0` to `t3`, `terminal`, `label` | derived |
 | `l_replacement`, `recovered` | derived for restartable configs, `None` for `B0` |
-| `s_read`, `s_isolation`, `d_out`, `missed_deadlines`, `detected`, `t4` | `None`: the available evidence cannot decide them |
+| `s_read` | derived by the two-pass oracle (`host/ppe/oracle/two_pass.py`, `read_verdicts()`): `True` when no accepted read at `o1_read_return` violates Inv_o. A point with no return stop is `True` by default. In `results/E1/points.jsonl` it is `True` for all 396 valid points and `None` for the 12 oracle-invalid points |
+| `s_isolation`, `d_out`, `missed_deadlines`, `detected`, `t4` | `None` in the single-pass classifier: the available evidence cannot decide them (`s_iso` and `l_others` are derived by the two-pass oracle) |
 
 ## Rules of the repo
 
@@ -140,7 +141,7 @@ uv run --project host pytest host/tests/ validation/test_V9_campaign.py validati
 | V8-lite | seeded bug 1 positive control (`pilot/V8_lite.md`): PASS |
 | V9 | campaign mechanics: resume idempotency, unique keys, no missing derivable fields, schema validation, core pinning |
 
-Gate numbering follows proposal revision 8: V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9. The campaign-mechanics gate that used to be called V7 is now **V9**. Not implemented yet: V2′, V3′, R and V6 (QEMU against hardware, outside paper 1).
+Gate numbering follows proposal revision 8: V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9. The campaign-mechanics gate that used to be called V7 is now **V9**. Gates R (`pilot/R_scanner_benchmark.md`), V2′ (`pilot/V2p_equivalence.md`) and V3′ (`pilot/V3p_calibration.md`) are implemented and pass. V3′ executed 5 of the 1,000 required golden runs per config and infers the rest from determinism. V6 (QEMU against hardware) is outside paper 1.
 
 ## E1 record campaign
 
@@ -148,7 +149,7 @@ Status: **complete**. Frozen by the annotated tag `prereg-E1-v1` (`docs/preregis
 
 - 516 points planned over 12 f10m builds: 408 ran, 108 were unreachable, 0 harness errors. 12 of 408 points (2.9%) are oracle-invalid, inside the 5% budget.
 - Data: `results/E1/points.jsonl`, with `meta.json` and the sha256 `manifest.json` (dataset and every ELF). Analysis: `results/E1_report.md`, `results/E1_stats.json`, `results/E1_points.csv`.
-- H1: 0 exposed O1 reads in 132 valid B1c points (one-sided 95% upper bound 0.022); falsifier not met. H2 is not measurable from this record. H3 is confirmatory and holds (4 failing signatures). H4 is a descriptive finding (held-out accuracy 0.666).
+- H1: 0 exposed O1 reads in 132 valid B1c points (unconditional one-sided 95% upper bound 0.022); falsifier not met. Consumer reads inside the `[S' entry, t3]` critical window were observed at only 24 of those 132 points (24 reads in total), so the read-exercised bound is 0.117. B1r had none, so the paired B1c-vs-B1r test is uninformative. A point with no return stop has `s_read = True` by default. See `results/E1_read_exposure_breakdown.json` (`scripts/e1_read_exposure.py`). H2 is not measurable from this record. H3 is confirmatory and holds (4 failing signatures). H4 is a descriptive finding (held-out accuracy 0.666).
 - Known limits: V5 was not re-run on f10m, and Pass-2 stops shift the cross-task interleaving (`FACT-TICKSTOP`, `adr/ADR-006`), which the report counts per cell.
 - Re-run: `host/.venv/bin/python -m ppe.campaign.e1run` (about 5.3 h on 12 cores; refuses to start if frozen paths differ from the tag).
 
@@ -173,6 +174,6 @@ pilot/            source-cited evidence behind the facts
 
 ## Not done yet
 
-- The preregistration (`prereg/`) and a freeze tag. `matrix_16.json`, including its `ks` and 120 s horizon, is a working spec, not a preregistered one.
-- The `B2c` dirty-flag wrapper, the board target (`bsp-stm32f412`), the hardware injector and V6, the seeded-bug builds and V8, triage and statistics.
-- Real values for `s_read`, `s_isolation`, `d_out` and `detected`, which need frames or object values the current evidence does not contain.
+- `B2c` (the dirty-flag wrapper) and V6 (hardware) are out of scope for paper 1, as are the board target (`bsp-stm32f412`) and the hardware injector.
+- V5 has not been re-run on f10m, and H2 is not measurable from the E1 record.
+- `d_out`, `missed_deadlines`, `detected` and `t4` stay `None`: they need frames or object values the current evidence does not contain.
