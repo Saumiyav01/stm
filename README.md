@@ -19,7 +19,7 @@ firmware (Rust, Hopter)  ->  scanner  ->  golden run  ->  injector  ->  oracle  
 1. **Firmware** (`firmware/`): the F10 workload. Three tasks (HIGH, MED, LOW) share one Hopter `Mutex`. The config feature picks the spawn mode and the environment features add load.
 2. **Scanner** (`host/ppe/scanner`): disassembles the ELF and finds panic sites from the `.text` section. It reports sites per class (S1 to S4, see `adr/ADR-002`).
 3. **Golden run** (`host/ppe/inject/qemu_replay.py`): an uninjected run under the memtrace plugin. It records the instruction count at every execution of every site.
-4. **Injector**: starts a fresh QEMU, stops at the k-th execution of a site through GDB-RSP, snapshots the task and mutex state, diverts execution to the unwinder entry, and runs to the exit or the wall-clock horizon.
+4. **Injector**: starts a fresh QEMU, stops at the k-th execution of a site through GDB-RSP, snapshots the task and mutex state, diverts execution to the unwinder entry, and runs to the exit or the guest-time horizon (2x the build's golden-run instruction count, `adr/ADR-005`).
 5. **Oracle** (`host/ppe/oracle`): a pure function, `classify(record, trace, golden, final, owner_addr) -> Outcome`. It never reads heartbeat counters or target logs.
 6. **Campaign** (`host/ppe/campaign`): runs every (build, site, k) in a deterministic order, checkpoints each run as a Parquet shard, and merges them into one dataset and a manifest.
 
@@ -116,7 +116,7 @@ These are enforced by `CLAUDE.md`, `scripts/facts_check.py` and the gates:
 
 - **FACT ledger.** Every claim about Hopter, QEMU or the board that code depends on lives in `docs/facts.md` with a source location, and code cites it as `FACT-xxx`. Unverified behaviour is never coded against.
 - **One QEMU launcher.** `host/ppe/qemu/launch.py` is the only place a QEMU command is built. It always passes `-icount shift=0,align=off,sleep=off` (`adr/ADR-003`).
-- **No timing claims from QEMU.** Times are instruction counts. A *hang* is decided by a wall-clock timeout, so a loaded machine can produce false hangs; run campaigns with spare cores, and recheck any hang whose `l_others` is true.
+- **No timing claims from QEMU.** Times are instruction counts. A *hang* is decided by a guest-time horizon of 2x the build's golden-run instruction count (`adr/ADR-005`), so machine load cannot create false hangs. A 600 s wall-clock guard only catches harness crashes and is reported as an error, never as a hang. Wrap long runs in `systemd-inhibit` so a suspend does not kill them.
 - **Frozen inputs stay frozen.** `specs/campaign/*` and `prereg/` are not edited after the freeze tag, and validation expectations are never loosened to pass a test.
 - **Strict typing.** `mypy --strict` with no `# type: ignore`.
 
@@ -126,7 +126,7 @@ These are enforced by `CLAUDE.md`, `scripts/facts_check.py` and the gates:
 python3 scripts/facts_check.py
 uv run --project host ruff check host/ppe
 uv run --project host mypy --config-file host/pyproject.toml --strict host/ppe
-uv run --project host pytest host/tests/ validation/test_V9_campaign.py
+uv run --project host pytest host/tests/ validation/test_V9_campaign.py validation/test_V7_abstraction.py validation/test_V8_lite.py
 ```
 
 | Gate | Checks |
@@ -136,9 +136,21 @@ uv run --project host pytest host/tests/ validation/test_V9_campaign.py
 | V3 | memtrace plugin is deterministic |
 | V4 | injection harness and Task layout |
 | V5 | oracle on real and corrupted runs |
+| V7 | abstraction measurements (`pilot/V7_abstraction.md`) |
+| V8-lite | seeded bug 1 positive control (`pilot/V8_lite.md`): PASS |
 | V9 | campaign mechanics: resume idempotency, unique keys, no missing derivable fields, schema validation, core pinning |
 
-Gate numbering follows proposal revision 8: V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9. The campaign-mechanics gate that used to be called V7 is now **V9**. Not implemented yet: V2′, V3′, R, V6 (QEMU against hardware, outside paper 1), V7 (abstraction measurements, proposal Section 3.3) and V8-lite (seeded bug 1).
+Gate numbering follows proposal revision 8: V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9. The campaign-mechanics gate that used to be called V7 is now **V9**. Not implemented yet: V2′, V3′, R and V6 (QEMU against hardware, outside paper 1).
+
+## E1 record campaign
+
+Status: **complete**. Frozen by the annotated tag `prereg-E1-v1` (`docs/preregistration_E1.md`; protocol in `adr/ADR-004`, `ADR-005`, `ADR-006`).
+
+- 516 points planned over 12 f10m builds: 408 ran, 108 were unreachable, 0 harness errors. 12 of 408 points (2.9%) are oracle-invalid, inside the 5% budget.
+- Data: `results/E1/points.jsonl`, with `meta.json` and the sha256 `manifest.json` (dataset and every ELF). Analysis: `results/E1_report.md`, `results/E1_stats.json`, `results/E1_points.csv`.
+- H1: 0 exposed O1 reads in 132 valid B1c points (one-sided 95% upper bound 0.022); falsifier not met. H2 is not measurable from this record. H3 is confirmatory and holds (4 failing signatures). H4 is a descriptive finding (held-out accuracy 0.666).
+- Known limits: V5 was not re-run on f10m, and Pass-2 stops shift the cross-task interleaving (`FACT-TICKSTOP`, `adr/ADR-006`), which the report counts per cell.
+- Re-run: `host/.venv/bin/python -m ppe.campaign.e1run` (about 5.3 h on 12 cores; refuses to start if frozen paths differ from the tag).
 
 ## Layout
 
