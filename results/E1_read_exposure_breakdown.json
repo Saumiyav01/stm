@@ -1,0 +1,36 @@
+{
+ "source": "results/E1/points.jsonl",
+ "note": "c_reads counts reads in [S' entry, t3] only; s_read covers all return stops.",
+ "policies": {
+  "B0": {
+   "valid_points": 132,
+   "exposed_points": 0,
+   "s_prime_entry_seen": 0,
+   "points_with_c_reads": 0,
+   "total_c_reads": 0,
+   "exposed_among_read_exercised": 0,
+   "upper95_unconditional": 0.022439348489406652,
+   "upper95_read_exercised": null
+  },
+  "B1c": {
+   "valid_points": 132,
+   "exposed_points": 0,
+   "s_prime_entry_seen": 60,
+   "points_with_c_reads": 24,
+   "total_c_reads": 24,
+   "exposed_among_read_exercised": 0,
+   "upper95_unconditional": 0.022439348489406652,
+   "upper95_read_exercised": 0.11734615615494881
+  },
+  "B1r": {
+   "valid_points": 132,
+   "exposed_points": 0,
+   "s_prime_entry_seen": 56,
+   "points_with_c_reads": 0,
+   "total_c_reads": 0,
+   "exposed_among_read_exercised": 0,
+   "upper95_unconditional": 0.022439348489406652,
+   "upper95_read_exercised": null
+  }
+ }
+}
